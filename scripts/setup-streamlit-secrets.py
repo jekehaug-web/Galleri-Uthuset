@@ -3,7 +3,14 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_KEY = ROOT.parent / "galleriuthuset-2fe5c0104c73.json"
+DEFAULT_KEY = ROOT / ".secrets" / "service-account.json"
+LEGACY_KEY = (
+    Path.home()
+    / "OneDrive"
+    / "Documents"
+    / "Utviklingsprosjekter"
+    / "galleriuthuset-2fe5c0104c73.json"
+)
 DEFAULT_SPREADSHEET_ID = "17yjqWWSWFzdAUAo5Aidk-EqA6q9t6oMymglEOiVCIK0"
 OUT_DIR = ROOT / ".streamlit"
 OUT_FILE = OUT_DIR / "secrets.toml"
@@ -17,7 +24,9 @@ def to_toml_value(value: str) -> str:
 
 
 def main() -> None:
-    key_path = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_KEY
+    key_path = Path(sys.argv[1]) if len(sys.argv) > 1 else None
+    if key_path is None:
+        key_path = DEFAULT_KEY if DEFAULT_KEY.exists() else LEGACY_KEY
     spreadsheet_id = sys.argv[2] if len(sys.argv) > 2 else DEFAULT_SPREADSHEET_ID
 
     if not key_path.exists():

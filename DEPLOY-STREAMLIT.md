@@ -5,7 +5,7 @@
 Fra prosjektmappen:
 
 ```powershell
-cd "C:\Users\Johnn\OneDrive\Documents\Utviklingsprosjekter\Galleri_Uthuset"
+cd C:\Users\Johnn\Projects\galleri-uthuset
 python scripts/setup-streamlit-secrets.py
 ```
 

@@ -20,3 +20,5 @@
 ## Felles prosjektside
 
 https://polite-coast-08bc95303.7.azurestaticapps.net/prosjekter/
+
+**Mappe:** `C:\Users\Johnn\Projects\galleri-uthuset` — se [WORKFLOW.md](../WORKFLOW.md).

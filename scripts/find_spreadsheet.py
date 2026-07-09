@@ -4,10 +4,19 @@ from pathlib import Path
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 
-KEY = Path(__file__).resolve().parents[2] / "galleriuthuset-2fe5c0104c73.json"
+ROOT = Path(__file__).resolve().parents[1]
+KEY = ROOT / ".secrets" / "service-account.json"
+LEGACY_KEY = (
+    Path.home()
+    / "OneDrive"
+    / "Documents"
+    / "Utviklingsprosjekter"
+    / "galleriuthuset-2fe5c0104c73.json"
+)
 FOLDER_ID = "1jeRkZ9vFOAJs3CtJkdXM3J9hlwQtxudJ"
 
-info = json.loads(KEY.read_text(encoding="utf-8"))
+key_path = KEY if KEY.exists() else LEGACY_KEY
+info = json.loads(key_path.read_text(encoding="utf-8"))
 creds = service_account.Credentials.from_service_account_info(
     info,
     scopes=["https://www.googleapis.com/auth/drive.readonly"],
