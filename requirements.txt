@@ -1,6 +1,6 @@
-streamlit
-pandas
-st-gsheets-connection
-google-api-python-client
-google-auth
-Pillow
+streamlit>=1.32
+pandas>=2.0
+streamlit-gsheets-connection>=0.1.0
+google-api-python-client>=2.100
+google-auth>=2.0
+Pillow>=10.0
