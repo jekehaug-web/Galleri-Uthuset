@@ -3,50 +3,13 @@
 from __future__ import annotations
 
 import datetime as dt
-import io
-import mimetypes
 from typing import Any, Callable
 
 import pandas as pd
 import streamlit as st
-from googleapiclient.http import MediaIoBaseUpload
 
-import drive_auth as da
 import galleri_schema as schema
-
-
-def _guess_mimetype(filename: str | None, fallback: str = "image/jpeg") -> str:
-    if not filename:
-        return fallback
-    guessed, _ = mimetypes.guess_type(filename)
-    if guessed and guessed.startswith("image/"):
-        return guessed
-    lower = filename.lower()
-    if lower.endswith(".png"):
-        return "image/png"
-    if lower.endswith(".webp"):
-        return "image/webp"
-    if lower.endswith((".jpg", ".jpeg")):
-        return "image/jpeg"
-    return fallback
-
-
-def last_opp_bilde(
-    drive_service,
-    folder_id: str,
-    bilde_data: bytes,
-    filnavn: str,
-    mimetype: str | None = None,
-) -> str:
-    mime = mimetype or _guess_mimetype(filnavn)
-    file_metadata = {"name": filnavn, "parents": [folder_id]}
-    media = MediaIoBaseUpload(io.BytesIO(bilde_data), mimetype=mime)
-    file = (
-        drive_service.files()
-        .create(body=file_metadata, media_body=media, fields="id")
-        .execute()
-    )
-    return file.get("id")
+import image_store
 
 
 def render_camera_access_help() -> None:
@@ -225,25 +188,27 @@ def render_add_section(
     *,
     conn,
     df: pd.DataFrame,
-    drive_service,
-    folder_id: str,
-    drive_mode: str,
+    store: image_store.ImageStore | None,
     clear_cache: Callable[[], None],
 ) -> None:
     st.markdown("### Legg til verk")
-    if drive_service is None:
-        st.warning(
-            "Drive er ikke tilgjengelig. Fullfør veiviseren under **Backup / Disk** før opplasting."
+    if store is None or not store.ready:
+        st.error(
+            "Bildelager er ikke klart. Import krever app-lager via service account "
+            "(`[connections.gsheets]` i Streamlit Secrets) — ikke Hannes egen Disk. "
+            "Egen Disk er valgfri backup under **Backup / Disk**."
         )
+        if store is not None and store.status.message:
+            st.caption(store.status.message)
         return
 
-    if drive_mode == "oauth":
-        st.caption("Bilder lastes opp til Hannes egen Google Disk.")
-    else:
+    if store.status.backend == "service_account_drive":
         st.caption(
-            "Bilder lastes opp via service account (delt mappe). "
-            "Anbefalt: koble egen Disk under **Backup / Disk**."
+            "Bilder lagres i appens sky-mappe. "
+            "Hannes egen Disk er valgfri backup (Backup / Disk)."
         )
+    else:
+        st.warning(store.status.message)
 
     render_camera_access_help()
 
@@ -304,14 +269,17 @@ def render_add_section(
             payloads.append((uf.getvalue(), uf.name, _guess_mimetype(uf.name)))
 
         try:
-            with st.spinner("Laster opp bilde(r) og oppdaterer Sheets…"):
+            with st.spinner("Lagrer bilde(r) og oppdaterer Sheets…"):
                 rows = []
                 today = dt.date.today().strftime("%Y-%m-%d")
+                assert store is not None
                 for data, filename, mime in payloads:
                     base_title = fields["Tittel"]
                     if not base_title:
                         base_title = _file_stem(filename)
-                    safe_title = "".join(c if c.isalnum() or c in "-_ " else "_" for c in base_title)[:60]
+                    safe_title = "".join(
+                        c if c.isalnum() or c in "-_ " else "_" for c in base_title
+                    )[:60]
                     stamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S_%f")
                     ext = ".jpg"
                     lower = filename.lower()
@@ -321,10 +289,8 @@ def render_add_section(
                         ext = ".webp"
                     elif lower.endswith((".jpg", ".jpeg")):
                         ext = ".jpg"
-                    drive_name = f"{safe_title}_{stamp}{ext}"
-                    bilde_id = last_opp_bilde(
-                        drive_service, folder_id, data, drive_name, mimetype=mime
-                    )
+                    store_name = f"{safe_title}_{stamp}{ext}"
+                    bilde_id = store.store(data, store_name, mimetype=mime)
                     row = schema.empty_row()
                     row.update(fields)
                     row["Tittel"] = base_title
@@ -336,12 +302,15 @@ def render_add_section(
                 updated = schema.ensure_schema(updated)
                 conn.update(data=updated[schema.SCHEMA_COLUMNS])
                 clear_cache()
-                if drive_mode == "oauth":
-                    da.mark_backup_now()
+                where = (
+                    "app-lager + Sheets"
+                    if store.status.backend == "service_account_drive"
+                    else "lokalt lager + Sheets"
+                )
                 if len(rows) == 1:
-                    st.success(f"«{rows[0]['Tittel']}» er lagret i Google Sheets og Drive.")
+                    st.success(f"«{rows[0]['Tittel']}» er lagret ({where}).")
                 else:
-                    st.success(f"{len(rows)} verk er lagret i Google Sheets og Drive.")
+                    st.success(f"{len(rows)} verk er lagret ({where}).")
                 st.rerun()
         except Exception as err:
             st.error(f"Kunne ikke lagre: {err}")
@@ -380,12 +349,12 @@ def render_edit_section(
     )
     row = work.iloc[pick]
     bilde_id = row.get("Bilde_ID")
-    if pd.notna(bilde_id) and str(bilde_id).strip():
-        st.image(
-            f"https://drive.google.com/thumbnail?id={bilde_id}&sz=w600",
-            caption=str(row.get("Tittel") or ""),
-            use_container_width=True,
-        )
+    kind, value = image_store.resolve_display_image(bilde_id)
+    title = str(row.get("Tittel") or "")
+    if kind == "url":
+        st.image(value, caption=title, use_container_width=True)
+    elif kind == "path":
+        st.image(str(value), caption=title, use_container_width=True)
     else:
         st.caption("Dette verket har ingen Bilde_ID — metadata kan likevel oppdateres.")
 
@@ -398,7 +367,7 @@ def render_edit_section(
     with col_save:
         save = st.button("Lagre endringer", type="primary", key="admin_save_edit")
     with col_hint:
-        st.caption("Bildet på Disk endres ikke — kun metadata i Sheets.")
+        st.caption("Bildfilen endres ikke — kun metadata i Sheets.")
 
     if save:
         if not fields["Tittel"]:
@@ -423,9 +392,7 @@ def render_galleri_admin_tab(
     *,
     conn,
     df: pd.DataFrame,
-    drive_service,
-    folder_id: str,
-    drive_mode: str,
+    store: image_store.ImageStore | None,
     clear_cache: Callable[[], None],
 ) -> None:
     st.subheader("Galleri admin")
@@ -441,9 +408,7 @@ def render_galleri_admin_tab(
         render_add_section(
             conn=conn,
             df=work,
-            drive_service=drive_service,
-            folder_id=folder_id,
-            drive_mode=drive_mode,
+            store=store,
             clear_cache=clear_cache,
         )
 

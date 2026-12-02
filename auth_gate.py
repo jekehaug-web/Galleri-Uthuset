@@ -132,6 +132,44 @@ def render_user_chip() -> None:
             logout()
 
 
+def render_auth_setup_banner(secrets: Any) -> None:
+    """Synlig melding når pålogging ikke er aktiv (ikke blank/«ødelagt»)."""
+    if auth_required(secrets):
+        return
+    explicit = _safe_get(secrets, "galleri", "auth", "require")
+    disabled = explicit is False or explicit == "false"
+    with st.expander(
+        "Pålogging er av" if disabled else "Pålogging er ikke satt opp",
+        expanded=True,
+    ):
+        if disabled:
+            st.info(
+                "`[galleri.auth] require = false` er satt — appen er åpen uten login. "
+                "Fjern/sett `require = true` og legg til passord eller Google-auth for å vise innlogging."
+            )
+        else:
+            st.warning(
+                "Ingen innloggingsmetode er konfigurert i Streamlit Secrets, "
+                "så appen er åpen uten login-skjerm."
+            )
+        st.markdown(
+            """
+For å vise **Logg inn**-skjermen, legg til minst én metode i Cloud Secrets:
+
+**Passord**
+```toml
+[galleri.auth]
+password = "et-sterkt-passord"
+```
+
+**og/eller Google** (`[auth]` med `client_id`, `client_secret`, `cookie_secret`,
+`redirect_uri` → `…/oauth2callback`, `server_metadata_url`).
+
+Se **DEPLOY-STREAMLIT.md**.
+            """
+        )
+
+
 def render_login_gate(secrets: Any) -> bool:
     """
     Vis påloggingsskjerm. Returnerer True hvis brukeren er autentisert
@@ -141,6 +179,7 @@ def render_login_gate(secrets: Any) -> bool:
         st.session_state.setdefault(SESSION_AUTH_KEY, True)
         st.session_state.setdefault(SESSION_METHOD_KEY, "åpen")
         st.session_state.setdefault(SESSION_LABEL_KEY, "uten pålogging")
+        # Banner vises i app.py etter tittel — ikke blank login-tilstand
         return True
 
     if is_authenticated(secrets):

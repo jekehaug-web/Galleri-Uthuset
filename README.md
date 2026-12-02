@@ -1,8 +1,8 @@
 # Galleri Uthuset
 
-Streamlit-app for verk, salg og statistikk — Google Sheets for metadata, Google Drive for bilder.
+Streamlit-app for verk, salg og statistikk — Google Sheets for metadata, app-eiet Drive (service account) for bilder.
 
-**Steg 1 (bildearkiv):** Hanne-first. Pålogging (passord og/eller Google) → **eget galleri** først. Hanne kobler *sin egen* Google Disk via veiviseren under fanen **Backup / Disk** (OAuth). Sheets kan fortsatt bruke service account. Primær admin-flate: **Galleri admin** (import via fil/kamera + rediger metadata). Bakgrunn settes under **Innstillinger** (arkiv / Lorem Picsum / opplasting).
+**Steg 1 (bildearkiv):** Hanne-first. Pålogging (passord og/eller Google) → **eget galleri** først. **Import krever ikke** Hannes egen Disk: bilder lagres i appens sky-mappe via service account (samme som Sheets). Egen Disk under **Backup / Disk** er valgfri backup (OAuth). Primær admin-flate: **Galleri admin** (import via fil/kamera + rediger metadata). Bakgrunn settes under **Innstillinger** (arkiv / Lorem Picsum / opplasting).
 
 ## Mobil
 
@@ -17,7 +17,7 @@ python scripts/setup-streamlit-secrets.py   # Sheets + ev. gammel Drive-mappe
 streamlit run app.py
 ```
 
-Deretter: logg inn → åpne **Backup / Disk**, følg veiviseren (Google Cloud OAuth én gang → logg inn → velg/lag mappe).
+Deretter: logg inn (krever auth-secrets) → importer via **Galleri admin**. Valgfritt: **Backup / Disk**-veiviseren for Hannes egen Disk.
 
 Alternativ CLI-innlogging etter at `[galleri.oauth]` ligger i secrets:
 

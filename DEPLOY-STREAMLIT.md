@@ -115,6 +115,23 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
+### Primærlager for bilder (uten Hannes Disk)
+
+Import trenger **ikke** OAuth til Hannes egen Disk. Primærlager er appens
+Drive-mappe via **samme service account** som Sheets (`[connections.gsheets]`):
+
+1. Aktiver **Google Drive API** i Google Cloud-prosjektet til service account.
+2. Ved første import oppretter appen mappen `Galleri Uthuset – App-lager` på SA-disk.
+3. (Anbefalt) lim inn mappe-ID i Cloud Secrets så den huskes på tvers av restarts:
+
+```toml
+[galleri]
+app_storage_folder_id = "MAPPE_ID"
+app_storage_folder_name = "Galleri Uthuset – App-lager"
+```
+
+**Backup / Disk**-veiviseren forblir valgfri: kopierer nye opplastinger til Hannes egen Disk når OAuth er koblet.
+
 ## Feilsøking
 
 | Problem | Løsning |
@@ -122,9 +139,11 @@ streamlit run app.py
 | Error installing requirements | Sjekk at `requirements.txt` bruker PyPI-navnet `st-gsheets-connection` (ikke `streamlit-gsheets-connection`). Redeploy etter merge. |
 | Spreadsheet must be specified | Secrets mangler `spreadsheet = "https://..."` under `[connections.gsheets]` |
 | Permission denied (Sheets) | Del arket med service account-e-posten |
+| Import feiler / tomt etter lagring | Primærlager = SA-Drive, ikke OAuth. Aktiver Drive API; sjekk feilmeldingen øverst i appen |
+| Ingen login-skjerm | Secrets mangler `[galleri.auth]` / `[auth]` — appen viser oppsettsbanner. Legg til passord eller Google-OIDC |
 | Drive OAuth feiler | Sjekk at redirect URI matcher Cloud/lokal URL; at Hanne er testbruker på samtykkeskjermen |
 | Mangler refresh_token | Logg inn på nytt med `prompt=consent`, eller kjør `scripts/drive_oauth_connect.py` |
-| Tomt galleri | Sjekk at arket har riktige kolonner og data |
+| Tomt galleri | Sjekk at arket har riktige kolonner og data; at import faktisk lagret rad + Bilde_ID |
 | Google-login feiler / Authlib | `pip install 'streamlit[auth]'` (står i requirements); sjekk at redirect ender med `/oauth2callback` |
 | Feil passord / ingen login | Sjekk `[galleri.auth]` i Cloud Secrets; `require = false` midlertidig ved feilsøking |
 | Bakgrunn huskes ikke i Cloud | Opprett arket `Innstillinger` (Nøkkel/Verdi) i samme Google-regneark |
