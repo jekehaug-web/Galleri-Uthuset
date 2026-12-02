@@ -1,9 +1,11 @@
 # Pins tuned for Streamlit Cloud (Python 3.11/3.12).
 # PyPI name is st-gsheets-connection (import: streamlit_gsheets).
-streamlit>=1.32,<2
+# streamlit[auth] trengs for Google-innlogging (st.login / Authlib).
+streamlit[auth]>=1.42,<2
 pandas>=2.0,<3
 st-gsheets-connection>=0.1.0
 google-api-python-client>=2.100,<3
 google-auth>=2.15,<3
 google-auth-oauthlib>=1.2,<2
 Pillow>=10.0,<14
+Authlib>=1.3.2,<2
