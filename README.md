@@ -2,7 +2,7 @@
 
 Streamlit-app for verk, salg og statistikk — Google Sheets for metadata, Google Drive for bilder.
 
-**Steg 1 (bildearkiv):** Hanne-first. Pålogging (passord og/eller Google) → **eget galleri** først. Hanne kobler *sin egen* Google Disk via veiviseren under fanen **Backup / Disk** (OAuth). Sheets kan fortsatt bruke service account. Bakgrunn settes under **Innstillinger** (arkiv / Lorem Picsum / opplasting).
+**Steg 1 (bildearkiv):** Hanne-first. Pålogging (passord og/eller Google) → **eget galleri** først. Hanne kobler *sin egen* Google Disk via veiviseren under fanen **Backup / Disk** (OAuth). Sheets kan fortsatt bruke service account. Primær admin-flate: **Galleri admin** (import via fil/kamera + rediger metadata). Bakgrunn settes under **Innstillinger** (arkiv / Lorem Picsum / opplasting).
 
 ## Mobil
 

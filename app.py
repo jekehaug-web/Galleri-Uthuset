@@ -8,6 +8,8 @@ from streamlit_gsheets import GSheetsConnection
 
 import auth_gate
 import drive_auth as da
+import galleri_admin
+import galleri_schema as schema
 import innstillinger
 import wizard_drive
 
@@ -61,19 +63,10 @@ def last_opp_bilde(drive_service, folder_id: str, bilde_data: bytes, filnavn: st
 @st.cache_data(ttl=30)
 def hent_data(_conn):
     try:
-        return _conn.read(ttl=0)
+        raw = _conn.read(ttl=0)
     except Exception:
-        return pd.DataFrame(
-            columns=[
-                "Dato_Opprettet",
-                "Tittel",
-                "Pris",
-                "Status",
-                "Kjøper",
-                "Bilde_ID",
-                "Notater",
-            ],
-        )
+        raw = None
+    return schema.ensure_schema(raw)
 
 
 # --- Pålogging: etter login lander vi på eget galleri (første fane) ---
@@ -127,9 +120,10 @@ if not sheets_ok:
 
 df = hent_data(conn)
 
-tab1, tab2, tab3, tab4, tab5 = st.tabs(
+tab_galleri, tab_admin, tab_registrer, tab_rapport, tab_backup, tab_innstillinger = st.tabs(
     [
         "🖼️ Galleri",
+        "🛠️ Galleri admin",
         "➕ Registrer Verk",
         "📊 Rapporter & Statistikk",
         "☁️ Backup / Disk",
@@ -137,14 +131,14 @@ tab1, tab2, tab3, tab4, tab5 = st.tabs(
     ]
 )
 
-with tab1:
+with tab_galleri:
     st.subheader("Mitt galleri")
     if df.empty:
-        st.info("Galleriet er tomt. Gå til «Registrer Verk» for å legge inn det første maleriet!")
+        st.info("Galleriet er tomt. Gå til «Galleri admin» for å legge inn det første maleriet!")
     else:
         cols = st.columns(3)
-        for index, row in df.iterrows():
-            with cols[index % 3]:
+        for pos, (_, row) in enumerate(df.iterrows()):
+            with cols[pos % 3]:
                 bilde_id = row.get("Bilde_ID")
                 if pd.notna(bilde_id) and bilde_id != "":
                     url = f"https://drive.google.com/thumbnail?id={bilde_id}&sz=w600"
@@ -154,13 +148,35 @@ with tab1:
 
                 with st.expander("Se detaljer"):
                     st.write(f"**Status:** {row['Status']}")
-                    if row["Status"] == "Solgt":
+                    if row.get("Type"):
+                        st.write(f"**Type:** {row['Type']}")
+                    if row.get("Størrelse"):
+                        st.write(f"**Størrelse:** {row['Størrelse']}")
+                    if row.get("Ferdig_Dato"):
+                        st.write(f"**Ferdig dato:** {row['Ferdig_Dato']}")
+                    if row["Status"] == schema.STATUS_SOLGT:
                         st.write(f"**Kjøper:** {row['Kjøper']}")
+                    elif row["Status"] == schema.STATUS_GITT_BORT and row.get("Kjøper"):
+                        st.write(f"**Mottaker:** {row['Kjøper']}")
                     st.write(f"**Notater:** {row['Notater']}")
                 st.divider()
 
-with tab2:
+with tab_admin:
+    galleri_admin.render_galleri_admin_tab(
+        conn=conn,
+        df=df,
+        drive_service=drive_service,
+        folder_id=folder_id,
+        drive_mode=drive_mode,
+        clear_cache=hent_data.clear,
+    )
+
+with tab_registrer:
     st.subheader("Registrer nytt kunstverk")
+    st.caption(
+        "Enklere skjema. For full metadata (type, størrelse, ferdig dato) "
+        "og redigering av eksisterende verk: bruk **Galleri admin**."
+    )
     if drive_service is None:
         st.warning("Drive er ikke tilgjengelig. Fullfør veiviseren under **Backup / Disk** før opplasting.")
     else:
@@ -177,7 +193,7 @@ with tab2:
         with col1:
             tittel = st.text_input("Tittel på verket")
             pris = st.number_input("Pris (NOK)", min_value=0, step=100)
-            status_verk = st.selectbox("Status", ["Til salgs", "Solgt", "Privat eie"])
+            status_verk = st.selectbox("Status", schema.STATUS_OPTIONS)
         with col2:
             dato_opprettet = st.date_input("Dato opprettet", datetime.date.today())
             st.write("Legg til bilde:")
@@ -185,7 +201,7 @@ with tab2:
             bilde_fil = st.file_uploader("Eller velg fil", type=["png", "jpg", "jpeg"])
             valgt_bilde = bilde_kamera if bilde_kamera else bilde_fil
 
-        kjøper = st.text_input("Kjøper (hvis solgt)")
+        kjøper = st.text_input("Kjøper / mottaker (hvis solgt eller gitt bort)")
         notater = st.text_area("Beskrivelse / Teknikk")
 
         if st.form_submit_button("Lagre permanent i skyen"):
@@ -205,20 +221,24 @@ with tab2:
                             valgt_bilde.getvalue(),
                             filnavn,
                         )
-                        ny_rad = pd.DataFrame(
-                            [
-                                {
-                                    "Dato_Opprettet": dato_opprettet.strftime("%Y-%m-%d"),
-                                    "Tittel": tittel,
-                                    "Pris": pris,
-                                    "Status": status_verk,
-                                    "Kjøper": kjøper,
-                                    "Bilde_ID": bilde_id,
-                                    "Notater": notater,
-                                },
-                            ],
+                        ny = schema.empty_row()
+                        ny.update(
+                            {
+                                "Dato_Opprettet": dato_opprettet.strftime("%Y-%m-%d"),
+                                "Ferdig_Dato": dato_opprettet.strftime("%Y-%m-%d"),
+                                "Tittel": tittel,
+                                "Pris": pris,
+                                "Status": schema.normalize_status(status_verk),
+                                "Kjøper": kjøper,
+                                "Bilde_ID": bilde_id,
+                                "Notater": notater,
+                            }
                         )
-                        conn.update(data=pd.concat([df, ny_rad], ignore_index=True))
+                        ny_rad = pd.DataFrame([ny])
+                        oppdatert = schema.ensure_schema(
+                            pd.concat([df, ny_rad], ignore_index=True)
+                        )
+                        conn.update(data=oppdatert[schema.SCHEMA_COLUMNS])
                         hent_data.clear()
                         if drive_mode == "oauth":
                             da.mark_backup_now()
@@ -226,15 +246,16 @@ with tab2:
                 except Exception as err:
                     st.error(f"Kunne ikke lagre: {err}")
 
-with tab3:
+with tab_rapport:
     st.header("Oversikt")
     if df.empty:
         st.info("Ingen data å vise.")
     else:
-        st.metric("Total verdi i galleriet", f"{df['Pris'].sum():.,}- NOK")
+        total = pd.to_numeric(df["Pris"], errors="coerce").fillna(0).sum()
+        st.metric("Total verdi i galleriet", f"{total:,.0f},- NOK")
         st.dataframe(df, use_container_width=True)
 
-with tab4:
+with tab_backup:
     st.markdown(
         """
 Bilder skal ligge på **Hannes egen Google Disk**. Metadata (tittel, status, kjøper)
@@ -281,7 +302,7 @@ fortsetter i Google Sheets via den eksisterende service account.
             except Exception as err:
                 st.caption(f"Kunne ikke liste mappeinnhold: {err}")
 
-with tab5:
+with tab_innstillinger:
     innstillinger.render_innstillinger_tab(
         secrets=st.secrets,
         conn=conn,
