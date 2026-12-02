@@ -3,32 +3,46 @@ import io
 
 import pandas as pd
 import streamlit as st
-from google.oauth2 import service_account
-from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseUpload
 from streamlit_gsheets import GSheetsConnection
+
+import drive_auth as da
+import wizard_drive
 
 st.set_page_config(page_title="Galleri Uthuset", page_icon="🎨", layout="wide")
 
 DEFAULT_FOLDER_ID = "1jeRkZ9vFOAJs3CtJkdXM3J9hlwQtxudJ"
 
 
-@st.cache_resource
-def get_drive_service():
-    creds_info = st.secrets["connections"]["gsheets"]
-    creds = service_account.Credentials.from_service_account_info(creds_info)
-    return build("drive", "v3", credentials=creds)
-
-
 def get_folder_id() -> str:
-    try:
-        return st.secrets["galleri"]["drive_folder_id"]
-    except Exception:
-        return DEFAULT_FOLDER_ID
+    resolved = da.resolve_folder_id(st.secrets)
+    if resolved:
+        return resolved
+    return DEFAULT_FOLDER_ID
 
 
 def get_connection():
     return st.connection("gsheets", type=GSheetsConnection)
+
+
+@st.cache_resource
+def _cached_drive(mode: str, folder_key: str):
+    """Cache Drive-klient per modus. folder_key bustes når mappe endres."""
+    service, resolved = da.get_drive_service(st.secrets, prefer=mode if mode != "auto" else None)
+    return service, resolved
+
+
+def obtain_drive():
+    """Hent Drive-service. Foretrekker OAuth (Hannes Disk), ellers service account."""
+    mode = da.resolve_drive_mode(st.secrets)
+    prefer = "oauth" if mode == "oauth" else ("service_account" if mode == "service_account" else None)
+    folder_key = get_folder_id()
+    cache_mode = prefer or "auto"
+    try:
+        return _cached_drive(cache_mode, folder_key)
+    except Exception:
+        # Uten cache hvis secrets/token nettopp ble endret
+        return da.get_drive_service(st.secrets, prefer=prefer)
 
 
 def last_opp_bilde(drive_service, folder_id: str, bilde_data: bytes, filnavn: str) -> str:
@@ -60,22 +74,46 @@ def hent_data(_conn):
         )
 
 
+st.title("Galleri Uthuset")
+status = wizard_drive.render_connection_banner()
+
+sheets_ok = True
+drive_service = None
+drive_mode = status["mode"]
+folder_id = get_folder_id()
+
 try:
-    drive_service = get_drive_service()
-    folder_id = get_folder_id()
     conn = get_connection()
 except Exception as error:
-    st.error("Kunne ikke koble til Google. Sjekk Streamlit Secrets.")
+    sheets_ok = False
+    st.error("Kunne ikke koble til Google Sheets. Sjekk Streamlit Secrets.")
     st.caption(str(error))
     st.info(
         "Lokalt: kjør `python scripts/setup-streamlit-secrets.py`. "
         "Sky: lim inn secrets fra `.streamlit/secrets-for-streamlit-cloud.toml` i Streamlit Cloud."
     )
+
+try:
+    drive_service, drive_mode = obtain_drive()
+except Exception as error:
+    if not status.get("oauth_client_ready"):
+        st.warning(
+            "Google Drive er ikke koblet til Hannes egen konto ennå. "
+            "Åpne fanen **Backup / Disk** og følg veiviseren. "
+            "Inntil videre kan service account brukes hvis den er konfigurert."
+        )
+        st.caption(str(error))
+    else:
+        st.error(f"Kunne ikke starte Drive: {error}")
+
+if not sheets_ok:
     st.stop()
 
 df = hent_data(conn)
 
-tab1, tab2, tab3 = st.tabs(["🖼️ Galleri", "➕ Registrer Verk", "📊 Rapporter & Statistikk"])
+tab1, tab2, tab3, tab4 = st.tabs(
+    ["🖼️ Galleri", "➕ Registrer Verk", "📊 Rapporter & Statistikk", "☁️ Backup / Disk"]
+)
 
 with tab1:
     st.subheader("Utstilling")
@@ -101,12 +139,23 @@ with tab1:
 
 with tab2:
     st.subheader("Registrer nytt kunstverk")
+    if drive_service is None:
+        st.warning("Drive er ikke tilgjengelig. Fullfør veiviseren under **Backup / Disk** før opplasting.")
+    else:
+        if drive_mode == "oauth":
+            st.caption("Bilder lastes opp til Hannes egen Google Disk.")
+        else:
+            st.caption(
+                "Bilder lastes opp via service account (delt mappe). "
+                "Anbefalt: koble egen Disk under **Backup / Disk**."
+            )
+
     with st.form("hoved_skjema", clear_on_submit=True):
         col1, col2 = st.columns(2)
         with col1:
             tittel = st.text_input("Tittel på verket")
             pris = st.number_input("Pris (NOK)", min_value=0, step=100)
-            status = st.selectbox("Status", ["Til salgs", "Solgt", "Privat eie"])
+            status_verk = st.selectbox("Status", ["Til salgs", "Solgt", "Privat eie"])
         with col2:
             dato_opprettet = st.date_input("Dato opprettet", datetime.date.today())
             st.write("Legg til bilde:")
@@ -118,7 +167,9 @@ with tab2:
         notater = st.text_area("Beskrivelse / Teknikk")
 
         if st.form_submit_button("Lagre permanent i skyen"):
-            if not tittel or not valgt_bilde:
+            if drive_service is None:
+                st.error("Kan ikke lagre uten Drive-tilkobling.")
+            elif not tittel or not valgt_bilde:
                 st.warning("Fyll ut tittel og legg ved et bilde.")
             else:
                 try:
@@ -138,7 +189,7 @@ with tab2:
                                     "Dato_Opprettet": dato_opprettet.strftime("%Y-%m-%d"),
                                     "Tittel": tittel,
                                     "Pris": pris,
-                                    "Status": status,
+                                    "Status": status_verk,
                                     "Kjøper": kjøper,
                                     "Bilde_ID": bilde_id,
                                     "Notater": notater,
@@ -147,6 +198,8 @@ with tab2:
                         )
                         conn.update(data=pd.concat([df, ny_rad], ignore_index=True))
                         hent_data.clear()
+                        if drive_mode == "oauth":
+                            da.mark_backup_now()
                         st.success(f"«{tittel}» er lagret i Google Sheets og Drive.")
                 except Exception as err:
                     st.error(f"Kunne ikke lagre: {err}")
@@ -158,3 +211,50 @@ with tab3:
     else:
         st.metric("Total verdi i galleriet", f"{df['Pris'].sum():.,}- NOK")
         st.dataframe(df, use_container_width=True)
+
+with tab4:
+    st.markdown(
+        """
+Bilder skal ligge på **Hannes egen Google Disk**. Metadata (tittel, status, kjøper)
+fortsetter i Google Sheets via den eksisterende service account.
+        """
+    )
+    show = st.session_state.get("show_wizard", True)
+    if not status.get("using_own_drive"):
+        show = True
+    toggle = st.toggle("Vis veiviser", value=show)
+    st.session_state["show_wizard"] = toggle
+
+    if toggle:
+        wizard_drive.render_wizard()
+    else:
+        st.subheader("Tilkoblingsstatus")
+        st.json(
+            {
+                "modus": status["mode"],
+                "egen_disk": status["using_own_drive"],
+                "epost": status.get("connected_email"),
+                "mappe": status.get("folder_name") or status.get("folder_id"),
+                "sist_backup": status.get("last_backup"),
+            }
+        )
+        if drive_service is not None and folder_id:
+            if st.button("Oppdater «sist sikkerhetskopiert» nå"):
+                stamp = da.mark_backup_now()
+                st.success(f"Markert: {stamp}")
+                st.rerun()
+            try:
+                q = f"'{folder_id}' in parents and trashed=false"
+                res = (
+                    drive_service.files()
+                    .list(q=q, pageSize=20, fields="files(id,name,modifiedTime)", orderBy="modifiedTime desc")
+                    .execute()
+                )
+                files = res.get("files", [])
+                st.markdown("#### Siste filer i arkivmappen")
+                if not files:
+                    st.caption("Mappen er tom.")
+                else:
+                    st.dataframe(pd.DataFrame(files), use_container_width=True)
+            except Exception as err:
+                st.caption(f"Kunne ikke liste mappeinnhold: {err}")

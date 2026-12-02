@@ -1,5 +1,7 @@
 .streamlit/secrets.toml
 .streamlit/secrets-for-streamlit-cloud.toml
+.streamlit/drive_token.json
+.streamlit/galleri_local.toml
 .secrets/
 __pycache__/
 *.pyc
