@@ -68,6 +68,7 @@ streamlit run app.py
 
 | Problem | Løsning |
 |---------|---------|
+| Error installing requirements | Sjekk at `requirements.txt` bruker PyPI-navnet `st-gsheets-connection` (ikke `streamlit-gsheets-connection`). Redeploy etter merge. |
 | Spreadsheet must be specified | Secrets mangler `spreadsheet = "https://..."` under `[connections.gsheets]` |
 | Permission denied (Sheets) | Del arket med service account-e-posten |
 | Drive OAuth feiler | Sjekk at redirect URI matcher Cloud/lokal URL; at Hanne er testbruker på samtykkeskjermen |
