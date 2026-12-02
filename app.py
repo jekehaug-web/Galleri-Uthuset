@@ -6,7 +6,9 @@ import streamlit as st
 from googleapiclient.http import MediaIoBaseUpload
 from streamlit_gsheets import GSheetsConnection
 
+import auth_gate
 import drive_auth as da
+import innstillinger
 import wizard_drive
 
 st.set_page_config(page_title="Galleri Uthuset", page_icon="🎨", layout="wide")
@@ -74,13 +76,20 @@ def hent_data(_conn):
         )
 
 
+# --- Pålogging: etter login lander vi på eget galleri (første fane) ---
+if not auth_gate.render_login_gate(st.secrets):
+    st.stop()
+
+auth_gate.render_user_chip()
+
 st.title("Galleri Uthuset")
-status = wizard_drive.render_connection_banner()
+st.caption("Mitt bildearkiv")
 
 sheets_ok = True
 drive_service = None
-drive_mode = status["mode"]
+drive_mode = "none"
 folder_id = get_folder_id()
+conn = None
 
 try:
     conn = get_connection()
@@ -92,6 +101,9 @@ except Exception as error:
         "Lokalt: kjør `python scripts/setup-streamlit-secrets.py`. "
         "Sky: lim inn secrets fra `.streamlit/secrets-for-streamlit-cloud.toml` i Streamlit Cloud."
     )
+
+status = wizard_drive.render_connection_banner()
+drive_mode = status["mode"]
 
 try:
     drive_service, drive_mode = obtain_drive()
@@ -106,17 +118,27 @@ except Exception as error:
     else:
         st.error(f"Kunne ikke starte Drive: {error}")
 
+# Bakgrunn fra innstillinger (før tabs)
+bg_settings = innstillinger.load_settings(st.secrets, conn if sheets_ok else None)
+innstillinger.apply_background_css(bg_settings)
+
 if not sheets_ok:
     st.stop()
 
 df = hent_data(conn)
 
-tab1, tab2, tab3, tab4 = st.tabs(
-    ["🖼️ Galleri", "➕ Registrer Verk", "📊 Rapporter & Statistikk", "☁️ Backup / Disk"]
+tab1, tab2, tab3, tab4, tab5 = st.tabs(
+    [
+        "🖼️ Galleri",
+        "➕ Registrer Verk",
+        "📊 Rapporter & Statistikk",
+        "☁️ Backup / Disk",
+        "⚙️ Innstillinger",
+    ]
 )
 
 with tab1:
-    st.subheader("Utstilling")
+    st.subheader("Mitt galleri")
     if df.empty:
         st.info("Galleriet er tomt. Gå til «Registrer Verk» for å legge inn det første maleriet!")
     else:
@@ -258,3 +280,12 @@ fortsetter i Google Sheets via den eksisterende service account.
                     st.dataframe(pd.DataFrame(files), use_container_width=True)
             except Exception as err:
                 st.caption(f"Kunne ikke liste mappeinnhold: {err}")
+
+with tab5:
+    innstillinger.render_innstillinger_tab(
+        secrets=st.secrets,
+        conn=conn,
+        df=df,
+        drive_service=drive_service,
+        folder_id=folder_id,
+    )
