@@ -16,7 +16,24 @@ Dette lager:
 Regneark: **Galleri_Uthuset_DB**  
 `https://docs.google.com/spreadsheets/d/17yjqWWSWFzdAUAo5Aidk-EqA6q9t6oMymglEOiVCIK0/edit`
 
-Service account `galleri-app@galleriuthuset.iam.gserviceaccount.com` må ha **Editor** på arket og **Skrive** til Drive-mappen.
+Service account `galleri-app@galleriuthuset.iam.gserviceaccount.com` må ha **Editor** på arket.
+
+For **Hannes egen Disk** (anbefalt): fullfør OAuth-veiviseren lokalt (fane **Backup / Disk**), deretter legg til i Cloud Secrets:
+
+```toml
+[galleri.oauth]
+client_id = "....apps.googleusercontent.com"
+client_secret = "..."
+refresh_token = "..."
+redirect_uri = "https://DIN-APP.streamlit.app/"
+
+[galleri]
+drive_folder_id = "MAPPE_ID_FRA_VEIVISER"
+drive_folder_name = "Bildearkiv – Galleri Uthuset"
+drive_mode = "oauth"
+```
+
+I Google Cloud: legg Cloud-URL-en som autorisert omdirigerings-URI på OAuth-klienten.
 
 ## 2. Deploy på Streamlit Cloud
 
@@ -52,5 +69,7 @@ streamlit run app.py
 | Problem | Løsning |
 |---------|---------|
 | Spreadsheet must be specified | Secrets mangler `spreadsheet = "https://..."` under `[connections.gsheets]` |
-| Permission denied | Del arket og Drive-mappen med service account-e-posten |
+| Permission denied (Sheets) | Del arket med service account-e-posten |
+| Drive OAuth feiler | Sjekk at redirect URI matcher Cloud/lokal URL; at Hanne er testbruker på samtykkeskjermen |
+| Mangler refresh_token | Logg inn på nytt med `prompt=consent`, eller kjør `scripts/drive_oauth_connect.py` |
 | Tomt galleri | Sjekk at arket har riktige kolonner og data |
