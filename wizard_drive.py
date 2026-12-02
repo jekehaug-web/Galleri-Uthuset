@@ -125,18 +125,19 @@ def render_connection_banner() -> dict:
     cols = st.columns([2, 2, 2, 1])
     with cols[0]:
         if status["using_own_drive"]:
-            st.success("Egen Disk: tilkoblet")
+            st.success("Backup-Disk: tilkoblet")
         elif status["mode"] == "oauth":
-            st.warning("OAuth OK — mangler arkivmappe")
+            st.warning("OAuth OK — mangler backup-mappe")
         elif status["mode"] == "service_account":
-            st.info("Drive: service account (delt mappe)")
+            st.info("Egen Disk: ikke koblet (valgfri backup)")
         else:
-            st.error("Drive: ikke koblet")
+            st.info("Egen Disk: ikke koblet (valgfri backup)")
+        st.caption("Import bruker app-lager — egen Disk er backup.")
     with cols[1]:
         email = status.get("connected_email") or "—"
         folder = status.get("folder_name") or status.get("folder_id") or "—"
         st.caption(f"Konto: {email}")
-        st.caption(f"Mappe: {folder}")
+        st.caption(f"Backup-mappe: {folder}")
     with cols[2]:
         last = status.get("last_backup") or "Ingen ennå"
         st.caption("Sist sikkerhetskopiert")
@@ -154,10 +155,10 @@ def render_wizard() -> None:
         _handle_oauth_callback()
 
     step = int(st.session_state.get("wizard_step", 1))
-    st.subheader("Veiviser: Koble til din Google Disk")
+    st.subheader("Veiviser: Valgfri backup til din Google Disk")
     st.caption(
-        "Bildene lagres på *din* Google-konto — ikke en felles service-konto. "
-        "Johnny kan hjelpe med steg 2 én gang."
+        "Primærlager er appens egen sky-mappe. Denne veiviseren kobler *din* Google-konto "
+        "som ekstra sikkerhetskopi. Johnny kan hjelpe med steg 2 én gang."
     )
 
     steps = [

@@ -130,7 +130,8 @@ def resolve_background_url(settings: dict[str, Any]) -> str | None:
         return None
     if source == "arkiv":
         file_id = (settings.get("background_arkiv_id") or "").strip()
-        if not file_id:
+        if not file_id or file_id.startswith("local:"):
+            # Lokal fil-ref støttes ikke som CSS-url; kun Drive-ID
             return None
         return f"https://drive.google.com/thumbnail?id={file_id}&sz=w1920"
     if source == "nett":
@@ -138,7 +139,7 @@ def resolve_background_url(settings: dict[str, Any]) -> str | None:
         return url or DEFAULT_PICSUM_URL
     if source == "opplastet":
         file_id = (settings.get("background_upload_id") or "").strip()
-        if not file_id:
+        if not file_id or file_id.startswith("local:"):
             return None
         return f"https://drive.google.com/thumbnail?id={file_id}&sz=w1920"
     return None
@@ -252,11 +253,15 @@ def render_innstillinger_tab(
             idx = ids.index(current) if current in ids else 0
             picked = st.selectbox("Velg bilde fra arkivet", options=range(len(ids)), format_func=lambda i: labels[i], index=idx)
             updates["background_arkiv_id"] = ids[picked]
-            st.image(
-                f"https://drive.google.com/thumbnail?id={ids[picked]}&sz=w800",
-                caption="Forhåndsvisning",
-                use_container_width=True,
-            )
+            import image_store as _im
+
+            kind, value = _im.resolve_display_image(ids[picked])
+            if kind == "url":
+                st.image(value, caption="Forhåndsvisning", use_container_width=True)
+            elif kind == "path":
+                st.image(str(value), caption="Forhåndsvisning", use_container_width=True)
+            else:
+                st.caption("Fant ikke bildefil for forhåndsvisning.")
 
     elif valg == "nett":
         st.caption(
@@ -305,9 +310,12 @@ def render_innstillinger_tab(
         )
         if uploaded is not None:
             if drive_service is None or not folder_id:
-                st.warning("Drive må være koblet (fanen Backup / Disk) for å lagre bakgrunnsbildet.")
+                st.warning(
+                    "App-lager / Drive er ikke klart for bakgrunnsopplasting. "
+                    "Sjekk at service account (Sheets-secrets) fungerer."
+                )
             else:
-                if st.button("Lagre opplastet bakgrunn til Disk"):
+                if st.button("Lagre opplastet bakgrunn"):
                     try:
                         filnavn = (
                             f"bakgrunn_{dt.datetime.now().strftime('%Y%m%d_%H%M%S')}_"
