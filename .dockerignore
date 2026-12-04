@@ -1,0 +1,14 @@
+.git
+.gitignore
+.venv
+.devcontainer
+.streamlit/secrets.toml
+.streamlit/drive_token.json
+.streamlit/galleri_local.toml
+.azure
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+*.log
+agent-tools

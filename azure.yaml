@@ -1,0 +1,13 @@
+name: galleri-uthuset
+metadata:
+  template: galleri-uthuset-azure-ready
+services:
+  web:
+    project: .
+    host: containerapp
+    language: python
+    docker:
+      path: ./Dockerfile
+infra:
+  provider: bicep
+  path: infra

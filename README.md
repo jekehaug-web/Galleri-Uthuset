@@ -32,6 +32,11 @@ Deploy-guide: [DEPLOY-STREAMLIT.md](DEPLOY-STREAMLIT.md) (inkl. **pålogging-sec
 
 Etter lokal OAuth: lim inn `client_id`, `client_secret`, `refresh_token` og `drive_folder_id` i Cloud Secrets (veiviseren viser ferdig TOML). For login: `[galleri.auth]` og/eller `[auth]` med `/oauth2callback`.
 
+## Azure (Container Apps)
+
+Azure-klargjøring med `azd`/Docker/Bicep er lagt til.
+Se [AZURE-DEPLOY.md](AZURE-DEPLOY.md).
+
 ## Hemmeligheter (ikke commit)
 
 | Fil | Innhold |
