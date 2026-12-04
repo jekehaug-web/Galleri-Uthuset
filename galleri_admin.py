@@ -131,6 +131,12 @@ def _metadata_form_fields(
         value=str(d.get("Tittel") or ""),
         key=f"{key_prefix}_tittel",
     ).strip()
+    kunstner = st.text_input(
+        "Kunstner",
+        value=str(d.get("Kunstner") or ""),
+        key=f"{key_prefix}_kunstner",
+        placeholder="Navn på kunstner",
+    ).strip()
     col_a, col_b = st.columns(2)
     with col_a:
         ferdig = st.date_input(
@@ -172,8 +178,26 @@ def _metadata_form_fields(
         key=f"{key_prefix}_notater",
         height=100,
     ).strip()
+    st.markdown("#### Synlighet")
+    vis_start = st.checkbox(
+        "Vis på felles startside",
+        value=schema.is_truthy(d.get("Vis_Paa_Startside"), default=True),
+        key=f"{key_prefix}_vis_start",
+        help="Maks 2 bilder per kunstner vises i forsiderotasjon.",
+    )
+    vis_kunstner = st.checkbox(
+        "Vis på kunstnerside",
+        value=schema.is_truthy(d.get("Vis_Paa_Kunstnerside"), default=True),
+        key=f"{key_prefix}_vis_kunstner",
+    )
+    vis_butikk = st.checkbox(
+        "Vis i nettbutikk (Galleri)",
+        value=schema.is_truthy(d.get("Vis_I_Nettbutikk"), default=True),
+        key=f"{key_prefix}_vis_butikk",
+    )
     return {
         "Tittel": tittel,
+        "Kunstner": kunstner,
         "Ferdig_Dato": ferdig.strftime("%Y-%m-%d") if ferdig else "",
         "Type": verk_type,
         "Størrelse": storrelse,
@@ -181,6 +205,9 @@ def _metadata_form_fields(
         "Status": status,
         "Kjøper": kjoper,
         "Notater": notater,
+        "Vis_Paa_Startside": "ja" if vis_start else "nei",
+        "Vis_Paa_Kunstnerside": "ja" if vis_kunstner else "nei",
+        "Vis_I_Nettbutikk": "ja" if vis_butikk else "nei",
     }
 
 

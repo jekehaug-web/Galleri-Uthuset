@@ -1,4 +1,4 @@
-"""Felles datamodell for verk: kolonner, status og type/teknikk."""
+"""Felles datamodell for verk: kolonner, status, kunstnerfelt og type/teknikk."""
 
 from __future__ import annotations
 
@@ -9,10 +9,14 @@ SCHEMA_COLUMNS: list[str] = [
     "Dato_Opprettet",
     "Ferdig_Dato",
     "Tittel",
+    "Kunstner",
     "Type",
     "Størrelse",
     "Pris",
     "Status",
+    "Vis_Paa_Startside",
+    "Vis_Paa_Kunstnerside",
+    "Vis_I_Nettbutikk",
     "Kjøper",
     "Bilde_ID",
     "Notater",
@@ -84,6 +88,18 @@ def ensure_schema(df: pd.DataFrame | None) -> pd.DataFrame:
     extra = [c for c in out.columns if c not in SCHEMA_COLUMNS]
     out = out[SCHEMA_COLUMNS + extra]
     out["Status"] = out["Status"].map(normalize_status)
+    for col, default in (
+        ("Kunstner", ""),
+        ("Vis_Paa_Startside", "ja"),
+        ("Vis_Paa_Kunstnerside", "ja"),
+        ("Vis_I_Nettbutikk", "ja"),
+    ):
+        if col in out.columns:
+            out[col] = out[col].map(
+                lambda v: default
+                if v is None or (isinstance(v, float) and pd.isna(v)) or str(v).strip() == ""
+                else str(v).strip()
+            )
     return out
 
 
@@ -108,3 +124,12 @@ def type_choice_index(current: object) -> tuple[int, str]:
         if preset.lower() == text.lower():
             return i, ""
     return len(TYPE_PRESETS), text  # Annet
+
+
+def is_truthy(value: object, default: bool = False) -> bool:
+    if value is None or (isinstance(value, float) and pd.isna(value)):
+        return default
+    text = str(value).strip().lower()
+    if not text:
+        return default
+    return text in {"1", "true", "ja", "yes", "y", "on"}
