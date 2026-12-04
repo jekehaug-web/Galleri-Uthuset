@@ -1,5 +1,4 @@
 import datetime
-import random
 
 import pandas as pd
 import streamlit as st
@@ -83,13 +82,22 @@ def _work_by_artist(df: pd.DataFrame) -> dict[str, pd.DataFrame]:
 
 def render_startside(df: pd.DataFrame) -> None:
     st.subheader("Felles startside")
-    st.caption("Utvalgte verk fra kunstnere. Inntil 2 bilder per kunstner roteres i visningen.")
+    st.caption("Utvalgte verk fra kunstnere. Inntil 2 bilder per kunstner roteres automatisk.")
+    rotate_seconds = 12
+    st.markdown(
+        f"<meta http-equiv='refresh' content='{rotate_seconds}'>",
+        unsafe_allow_html=True,
+    )
+    st.caption(f"Automatisk rotasjon ca. hver {rotate_seconds}. sekund.")
     work = schema.ensure_schema(df)
     if work.empty:
         st.info("Ingen verk registrert ennå.")
         return
-    if st.button("🔄 Roter bilder"):
+    if st.button("🔄 Roter nå"):
         st.rerun()
+
+    # Ny miks hvert tidsvindu uten server-side state.
+    time_bucket = int(datetime.datetime.now(datetime.timezone.utc).timestamp() // rotate_seconds)
 
     selected_rows = []
     for _, chunk in _work_by_artist(work).items():
@@ -97,7 +105,8 @@ def render_startside(df: pd.DataFrame) -> None:
         if visible.empty:
             continue
         take = min(2, len(visible))
-        sampled = visible.sample(n=take, replace=False, random_state=random.randint(1, 999999))
+        seed = abs(hash(f"{chunk.iloc[0].get('Kunstner', '')}-{time_bucket}")) % 1_000_000
+        sampled = visible.sample(n=take, replace=False, random_state=seed)
         selected_rows.append(sampled)
 
     if not selected_rows:
