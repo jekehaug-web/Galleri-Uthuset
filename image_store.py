@@ -45,6 +45,42 @@ class StorageStatus:
     message: str
     detail: str | None = None
     backup_ready: bool = False
+    shared_drive_id: str | None = None
+    using_shared_drive: bool = False
+
+
+SA_QUOTA_GUIDANCE_NO = (
+    "Service account har **ingen egen Drive-kvote** på vanlig Min disk. "
+    "Johnny må enten:\n"
+    "1) Opprette en **Shared Drive**, legge til service account-e-posten "
+    "(f.eks. Content manager), og sette `galleri.shared_drive_id` "
+    "(evt. `app_storage_folder_id`) i Secrets, **eller**\n"
+    "2) Bruke **OAuth / Backup / Disk** så bilder kopieres til Hannes egen Disk "
+    "(valgfri backup — ikke primærlager uten Shared Drive).\n"
+    "Uten Shared Drive faller appen tilbake til **lokalt lager** "
+    "(`.streamlit/media/` + `verk_local.json`) — ikke varig på Streamlit Cloud."
+)
+
+
+def is_sa_storage_quota_error(err: BaseException) -> bool:
+    text = str(err).lower()
+    return (
+        "storage quota" in text
+        or "service accounts do not have storage quota" in text
+        or ("403" in text and "quota" in text)
+    )
+
+
+def resolve_shared_drive_id(secrets: Any) -> str | None:
+    local = da.load_local_config()
+    for key in ("shared_drive_id", "app_shared_drive_id"):
+        if local.get(key):
+            return str(local[key])
+    for key in ("shared_drive_id", "app_shared_drive_id"):
+        val = da._safe_secrets_get(secrets, "galleri", key)
+        if val:
+            return str(val)
+    return None
 
 
 def _guess_mimetype(filename: str | None, fallback: str = "image/jpeg") -> str:
@@ -95,18 +131,31 @@ def resolve_app_folder_id(secrets: Any) -> str | None:
     return None
 
 
-def _find_folder_by_name(drive_service, name: str) -> dict[str, str] | None:
+def _find_folder_by_name(
+    drive_service,
+    name: str,
+    *,
+    shared_drive_id: str | None = None,
+) -> dict[str, str] | None:
     safe = name.replace("\\", "\\\\").replace("'", "\\'")
+    parent = shared_drive_id or "root"
     query = (
         f"name = '{safe}' and mimeType = '{da.FOLDER_MIME}' "
-        f"and trashed = false and 'root' in parents"
+        f"and trashed = false and '{parent}' in parents"
     )
+    kwargs: dict[str, Any] = {
+        "q": query,
+        "pageSize": 5,
+        "fields": "files(id,name)",
+        "spaces": "drive",
+        "supportsAllDrives": True,
+        "includeItemsFromAllDrives": True,
+    }
+    if shared_drive_id:
+        kwargs["corpora"] = "drive"
+        kwargs["driveId"] = shared_drive_id
     try:
-        result = (
-            drive_service.files()
-            .list(q=query, pageSize=5, fields="files(id,name)", spaces="drive")
-            .execute()
-        )
+        result = drive_service.files().list(**kwargs).execute()
         files = result.get("files") or []
         if files:
             return {"id": files[0]["id"], "name": files[0]["name"]}
@@ -116,15 +165,20 @@ def _find_folder_by_name(drive_service, name: str) -> dict[str, str] | None:
 
 
 def ensure_app_folder(drive_service, secrets: Any) -> dict[str, str]:
-    """Hent eller opprett app-lager-mappe eid av service account."""
+    """Hent eller opprett app-lager-mappe (helst på Shared Drive for SA)."""
+    shared_drive_id = resolve_shared_drive_id(secrets)
     existing_id = resolve_app_folder_id(secrets)
     if existing_id:
-        meta = da.get_folder_meta(drive_service, existing_id)
+        meta = da.get_folder_meta(drive_service, existing_id, supports_all_drives=True)
         if meta:
             return meta
         # ID finnes i config men er utilgjengelig — fall gjennom til ny mappe
 
-    found = _find_folder_by_name(drive_service, APP_FOLDER_NAME)
+    found = _find_folder_by_name(
+        drive_service,
+        APP_FOLDER_NAME,
+        shared_drive_id=shared_drive_id,
+    )
     if found:
         da.save_local_config(
             {
@@ -134,7 +188,13 @@ def ensure_app_folder(drive_service, secrets: Any) -> dict[str, str]:
         )
         return found
 
-    created = da.create_archive_folder(drive_service, APP_FOLDER_NAME)
+    parent = shared_drive_id  # None → vanlig My Drive (kan feile med SA-kvote)
+    created = da.create_archive_folder(
+        drive_service,
+        APP_FOLDER_NAME,
+        parent_id=parent,
+        supports_all_drives=True,
+    )
     da.save_local_config(
         {
             "app_storage_folder_id": created["id"],
@@ -151,6 +211,7 @@ def _set_anyone_reader(drive_service, file_id: str) -> None:
             fileId=file_id,
             body={"type": "anyone", "role": "reader"},
             fields="id",
+            supportsAllDrives=True,
         ).execute()
     except Exception:
         # Ikke kritisk for lagring — galleri kan fortsatt feile på thumbnail
@@ -165,13 +226,19 @@ def upload_to_drive(
     *,
     mimetype: str | None = None,
     make_public: bool = True,
+    supports_all_drives: bool = True,
 ) -> str:
     mime = mimetype or _guess_mimetype(filename)
     file_metadata = {"name": _safe_filename(filename), "parents": [folder_id]}
     media = MediaIoBaseUpload(io.BytesIO(data), mimetype=mime, resumable=False)
     created = (
         drive_service.files()
-        .create(body=file_metadata, media_body=media, fields="id")
+        .create(
+            body=file_metadata,
+            media_body=media,
+            fields="id",
+            supportsAllDrives=supports_all_drives,
+        )
         .execute()
     )
     file_id = created["id"]
@@ -235,25 +302,39 @@ def probe_storage(secrets: Any) -> StorageStatus:
     backup_ready = da.resolve_drive_mode(secrets) == "oauth" and bool(
         da.load_token_dict(secrets)
     )
+    shared_drive_id = resolve_shared_drive_id(secrets)
 
     if service_account_configured(secrets):
         try:
             service = da.get_drive_service_sa(secrets)
             folder = ensure_app_folder(service, secrets)
+            using_shared = bool(shared_drive_id)
+            if using_shared:
+                msg = (
+                    "Bilder lagres i Shared Drive via service account. "
+                    "Hannes egen Disk er valgfri backup (Backup / Disk)."
+                )
+            else:
+                msg = (
+                    "Bilder lagres via service account. "
+                    "**Anbefalt:** sett `galleri.shared_drive_id` — SA har ikke kvote på Min disk. "
+                    "Hannes egen Disk er valgfri backup."
+                )
             return StorageStatus(
                 backend="service_account_drive",
                 folder_id=folder["id"],
                 folder_name=folder.get("name"),
                 durable=True,
-                message=(
-                    "Bilder lagres i appens Google Drive-mappe "
-                    "(service account). Hannes egen Disk er valgfri backup."
-                ),
+                message=msg,
                 detail=folder.get("name"),
                 backup_ready=backup_ready,
+                shared_drive_id=shared_drive_id,
+                using_shared_drive=using_shared,
             )
         except Exception as err:
-            if is_streamlit_cloud():
+            detail = str(err)
+            quota = is_sa_storage_quota_error(err)
+            if is_streamlit_cloud() and not quota:
                 return StorageStatus(
                     backend="none",
                     folder_id=None,
@@ -262,23 +343,28 @@ def probe_storage(secrets: Any) -> StorageStatus:
                     message=(
                         "App-lager (service account → Drive) feilet. "
                         "Import er stoppet — lokal disk er ikke varig på Streamlit Cloud. "
-                        "Sjekk at Google Drive API er aktivert for SA-prosjektet, "
-                        "og eventuelt sett `galleri.app_storage_folder_id` i Secrets."
+                        "Aktiver Drive API, og sett `galleri.shared_drive_id` "
+                        "(Shared Drive) + evt. `app_storage_folder_id`."
                     ),
-                    detail=str(err),
+                    detail=detail,
                     backup_ready=backup_ready,
+                    shared_drive_id=shared_drive_id,
                 )
+            # Kvotefeil / lokal kjøring: fall tilbake til lokal disk
+            message = (
+                f"Drive-opplasting via service account feilet"
+                f"{' (SA-kvote / mangler Shared Drive)' if quota else ''}. "
+                f"Bruker midlertidig lokalt lager. {SA_QUOTA_GUIDANCE_NO}"
+            )
             return StorageStatus(
                 backend="local",
                 folder_id=None,
                 folder_name=str(LOCAL_MEDIA_DIR),
                 durable=False,
-                message=(
-                    "App-Drive (service account) feilet. "
-                    "Bruker midlertidig lokalt lager (kun for lokal kjøring)."
-                ),
-                detail=str(err),
+                message=message,
+                detail=detail,
                 backup_ready=backup_ready,
+                shared_drive_id=shared_drive_id,
             )
 
     if is_streamlit_cloud():
@@ -349,6 +435,23 @@ class ImageStore:
     def ready(self) -> bool:
         return self.status.backend in ("service_account_drive", "local")
 
+    def _fallback_local_after_quota(self, err: BaseException) -> None:
+        shared = resolve_shared_drive_id(self.secrets)
+        self.status = StorageStatus(
+            backend="local",
+            folder_id=None,
+            folder_name=str(LOCAL_MEDIA_DIR),
+            durable=False,
+            message=(
+                "Drive-opplasting stoppet (service account uten kvote på Min disk). "
+                f"Lagrer lokalt i stedet. {SA_QUOTA_GUIDANCE_NO}"
+            ),
+            detail=str(err),
+            backup_ready=self.status.backup_ready,
+            shared_drive_id=shared,
+            using_shared_drive=False,
+        )
+
     def store(
         self,
         data: bytes,
@@ -364,25 +467,43 @@ class ImageStore:
         if self.status.backend == "service_account_drive" and self._sa_service:
             folder_id = self.status.folder_id
             if not folder_id:
-                folder = ensure_app_folder(self._sa_service, self.secrets)
-                self.status.folder_id = folder["id"]
-                self.status.folder_name = folder.get("name")
-                folder_id = folder["id"]
-            bilde_id = upload_to_drive(
-                self._sa_service,
-                folder_id,
-                data,
-                filename,
-                mimetype=mimetype,
-                make_public=True,
-            )
+                try:
+                    folder = ensure_app_folder(self._sa_service, self.secrets)
+                    self.status.folder_id = folder["id"]
+                    self.status.folder_name = folder.get("name")
+                    folder_id = folder["id"]
+                except Exception as err:
+                    if is_sa_storage_quota_error(err):
+                        self._fallback_local_after_quota(err)
+                        bilde_id = save_local(data, filename)
+                        folder_id = None
+                    else:
+                        raise
+            if folder_id:
+                try:
+                    bilde_id = upload_to_drive(
+                        self._sa_service,
+                        folder_id,
+                        data,
+                        filename,
+                        mimetype=mimetype,
+                        make_public=True,
+                        supports_all_drives=True,
+                    )
+                except Exception as err:
+                    if is_sa_storage_quota_error(err):
+                        self._fallback_local_after_quota(err)
+                        bilde_id = save_local(data, filename)
+                    else:
+                        raise
         elif self.status.backend == "local":
             bilde_id = save_local(data, filename)
         else:
             raise RuntimeError(
                 "Ingen bildelagring tilgjengelig. "
-                "Sett opp `[connections.gsheets]` (service account) i Streamlit Secrets, "
-                "eller kjør lokalt med skrivetilgang til `.streamlit/media/`."
+                "Sett `galleri.shared_drive_id` (Shared Drive) + `[connections.gsheets]`, "
+                "eller kjør lokalt med skrivetilgang til `.streamlit/media/`.\n\n"
+                + SA_QUOTA_GUIDANCE_NO
             )
 
         # Valgfri backup til brukerens egen Disk
@@ -397,6 +518,7 @@ class ImageStore:
                         filename,
                         mimetype=mimetype,
                         make_public=False,
+                        supports_all_drives=True,
                     )
                     da.mark_backup_now()
                 except Exception:

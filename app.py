@@ -444,8 +444,13 @@ store = image_store.ImageStore(st.secrets, backup_drive_service=drive_service)
 storage_status = store.status
 
 if storage_status.backend == "service_account_drive":
+    where = (
+        "Shared Drive"
+        if storage_status.using_shared_drive
+        else "Drive-mappe (uten Shared Drive — risiko for SA-kvote 403)"
+    )
     st.caption(
-        f"Bildelager: app-mappe «{storage_status.folder_name or storage_status.folder_id}». "
+        f"Bildelager: {where} «{storage_status.folder_name or storage_status.folder_id}». "
         + (
             "Backup til egen Disk er aktiv."
             if storage_status.backup_ready and drive_service
@@ -458,6 +463,7 @@ elif storage_status.backend == "local":
         st.caption(storage_status.detail)
 else:
     st.error(storage_status.message)
+    st.markdown(image_store.SA_QUOTA_GUIDANCE_NO)
 
 # Bakgrunn fra innstillinger (før tabs)
 bg_settings = innstillinger.load_settings(st.secrets, conn if sheets_ok else None)
