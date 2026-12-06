@@ -1,4 +1,5 @@
 import datetime
+import json
 
 import pandas as pd
 import streamlit as st
@@ -14,6 +15,9 @@ import wizard_drive
 
 st.set_page_config(page_title="Galleri Uthuset", page_icon="🎨", layout="wide")
 
+LOCAL_WORKS_PATH = da.STREAMLIT_DIR / "verk_local.json"
+MENU_OPTIONS = ["Startside", "Kunstnere", "Galleri", "Kunstnerportal"]
+
 
 def get_backup_folder_id() -> str | None:
     """Mappe på Hannes egen Disk (valgfri backup) — ikke primærlager."""
@@ -22,6 +26,48 @@ def get_backup_folder_id() -> str | None:
 
 def get_connection():
     return st.connection("gsheets", type=GSheetsConnection)
+
+
+def load_local_works() -> pd.DataFrame:
+    if not LOCAL_WORKS_PATH.exists():
+        return schema.ensure_schema(None)
+    try:
+        raw = json.loads(LOCAL_WORKS_PATH.read_text(encoding="utf-8"))
+        return schema.ensure_schema(pd.DataFrame(raw))
+    except Exception:
+        return schema.ensure_schema(None)
+
+
+def save_local_works(df: pd.DataFrame) -> None:
+    da.STREAMLIT_DIR.mkdir(parents=True, exist_ok=True)
+    work = schema.ensure_schema(df)
+    records = work[schema.SCHEMA_COLUMNS].fillna("").astype(object)
+    payload = []
+    for _, row in records.iterrows():
+        payload.append({col: "" if pd.isna(row[col]) else row[col] for col in schema.SCHEMA_COLUMNS})
+    LOCAL_WORKS_PATH.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2, default=str) + "\n",
+        encoding="utf-8",
+    )
+
+
+class LocalWorksConnection:
+    """Lokal fallback når Google Sheets-secrets mangler — samme read/update-API som gsheets."""
+
+    def read(self, worksheet=None, ttl=0):
+        return load_local_works()
+
+    def update(self, data=None, worksheet=None, **kwargs):
+        payload = data if data is not None else kwargs.get("data")
+        if payload is None:
+            raise ValueError("Mangler data til lokal lagring.")
+        save_local_works(payload if isinstance(payload, pd.DataFrame) else pd.DataFrame(payload))
+
+    def create(self, data=None, worksheet=None, **kwargs):
+        self.update(data=data if data is not None else kwargs.get("data"), worksheet=worksheet)
+
+    def clear(self, worksheet=None):
+        save_local_works(schema.ensure_schema(None))
 
 
 @st.cache_resource
@@ -83,6 +129,13 @@ def _work_by_artist(df: pd.DataFrame) -> dict[str, pd.DataFrame]:
 def render_startside(df: pd.DataFrame) -> None:
     st.subheader("Felles startside")
     st.caption("Utvalgte verk fra kunstnere. Inntil 2 bilder per kunstner roteres automatisk.")
+    cta1, cta2 = st.columns([2, 1])
+    with cta1:
+        st.info("For å registrere/importere nye verk: åpne **Kunstnerportal** (Galleri admin).")
+    with cta2:
+        if st.button("Åpne Kunstnerportal", type="primary", use_container_width=True):
+            st.session_state["top_menu"] = "Kunstnerportal"
+            st.rerun()
     rotate_seconds = 12
     st.markdown(
         f"<meta http-equiv='refresh' content='{rotate_seconds}'>",
@@ -91,7 +144,7 @@ def render_startside(df: pd.DataFrame) -> None:
     st.caption(f"Automatisk rotasjon ca. hver {rotate_seconds}. sekund.")
     work = schema.ensure_schema(df)
     if work.empty:
-        st.info("Ingen verk registrert ennå.")
+        st.info("Ingen verk registrert ennå. Bruk Kunstnerportal → Galleri admin.")
         return
     if st.button("🔄 Roter nå"):
         st.rerun()
@@ -166,52 +219,41 @@ def render_galleri_butikk(df: pd.DataFrame) -> None:
             st.caption(f"Ta kontakt for kjøp av «{row.get('Tittel') or 'verket'}».")
 
 
-def render_artist_workspace(conn, store, storage_status, drive_service, backup_folder_id) -> None:
+def render_artist_workspace(
+    conn,
+    store,
+    storage_status,
+    drive_service,
+    backup_folder_id,
+    *,
+    sheets_ok: bool,
+) -> None:
     if not auth_gate.render_login_gate(st.secrets):
         st.stop()
     auth_gate.render_user_chip()
-    st.subheader("Innlogging / kunstnerportal")
+    st.subheader("Kunstnerportal")
+    st.caption("Her registrerer og administrerer du verk (import, metadata, eget galleri).")
     if not auth_gate.auth_required(st.secrets):
         auth_gate.render_auth_setup_banner(st.secrets)
+    if not sheets_ok:
+        st.warning(
+            "Google Sheets er ikke koblet — verk lagres lokalt "
+            "(`.streamlit/verk_local.json` + bilder i `.streamlit/media/`). "
+            "Sett `[connections.gsheets]` i secrets for sky-persistens."
+        )
     status = wizard_drive.render_connection_banner()
 
     df = hent_data(conn)
-    tab_galleri, tab_admin, tab_registrer, tab_rapport, tab_backup, tab_innstillinger = st.tabs(
+    tab_admin, tab_registrer, tab_galleri, tab_rapport, tab_backup, tab_innstillinger = st.tabs(
         [
-            "🖼️ Galleri",
             "🛠️ Galleri admin",
             "➕ Registrer Verk",
+            "🖼️ Mitt galleri",
             "📊 Rapporter & Statistikk",
             "☁️ Backup / Disk",
             "⚙️ Innstillinger",
         ]
     )
-
-    with tab_galleri:
-        st.subheader("Mitt galleri")
-        if df.empty:
-            st.info("Galleriet er tomt. Gå til «Galleri admin» for å legge inn det første maleriet!")
-        else:
-            cols = st.columns(3)
-            for pos, (_, row) in enumerate(df.iterrows()):
-                with cols[pos % 3]:
-                    caption = f"{row['Tittel']} - {row['Pris']},-"
-                    show_gallery_image(row.get("Bilde_ID"), caption)
-                    with st.expander("Se detaljer"):
-                        st.write(f"**Kunstner:** {row.get('Kunstner') or 'Ukjent'}")
-                        st.write(f"**Status:** {row['Status']}")
-                        if row.get("Type"):
-                            st.write(f"**Type:** {row['Type']}")
-                        if row.get("Størrelse"):
-                            st.write(f"**Størrelse:** {row['Størrelse']}")
-                        if row.get("Ferdig_Dato"):
-                            st.write(f"**Ferdig dato:** {row['Ferdig_Dato']}")
-                        if row["Status"] == schema.STATUS_SOLGT:
-                            st.write(f"**Kjøper:** {row['Kjøper']}")
-                        elif row["Status"] == schema.STATUS_GITT_BORT and row.get("Kjøper"):
-                            st.write(f"**Mottaker:** {row['Kjøper']}")
-                        st.write(f"**Notater:** {row['Notater']}")
-                    st.divider()
 
     with tab_admin:
         galleri_admin.render_galleri_admin_tab(
@@ -226,8 +268,11 @@ def render_artist_workspace(conn, store, storage_status, drive_service, backup_f
         if store is None or not store.ready:
             st.error(
                 "Bildelager er ikke klart. Sjekk at `[connections.gsheets]` "
-                "(service account) ligger i Streamlit Secrets."
+                "(service account) ligger i Streamlit Secrets, eller kjør lokalt "
+                "så bilder kan lagres under `.streamlit/media/`."
             )
+        elif store.status.backend == "local":
+            st.caption("Bilder lagres lokalt under `.streamlit/media/` (midlertidig uten secrets).")
         else:
             st.caption("Bilder lagres i appens sky-lager. Egen Disk er valgfri backup.")
 
@@ -251,7 +296,7 @@ def render_artist_workspace(conn, store, storage_status, drive_service, backup_f
             vis_kunstner = st.checkbox("Vis på kunstnerside", value=True)
             vis_butikk = st.checkbox("Vis i nettbutikk", value=True)
 
-            if st.form_submit_button("Lagre permanent i skyen"):
+            if st.form_submit_button("Lagre verk"):
                 if store is None or not store.ready:
                     st.error("Kan ikke lagre bilder: mangler app-lager.")
                 elif not tittel or not valgt_bilde:
@@ -284,9 +329,36 @@ def render_artist_workspace(conn, store, storage_status, drive_service, backup_f
                             oppdatert = schema.ensure_schema(pd.concat([df, ny_rad], ignore_index=True))
                             conn.update(data=oppdatert[schema.SCHEMA_COLUMNS])
                             hent_data.clear()
-                            st.success(f"«{tittel}» er lagret.")
+                            where = "Sheets" if sheets_ok else "lokalt"
+                            st.success(f"«{tittel}» er lagret ({where}).")
                     except Exception as err:
                         st.error(f"Kunne ikke lagre: {err}")
+
+    with tab_galleri:
+        st.subheader("Mitt galleri")
+        if df.empty:
+            st.info("Galleriet er tomt. Gå til «Galleri admin» for å legge inn det første maleriet!")
+        else:
+            cols = st.columns(3)
+            for pos, (_, row) in enumerate(df.iterrows()):
+                with cols[pos % 3]:
+                    caption = f"{row['Tittel']} - {row['Pris']},-"
+                    show_gallery_image(row.get("Bilde_ID"), caption)
+                    with st.expander("Se detaljer"):
+                        st.write(f"**Kunstner:** {row.get('Kunstner') or 'Ukjent'}")
+                        st.write(f"**Status:** {row['Status']}")
+                        if row.get("Type"):
+                            st.write(f"**Type:** {row['Type']}")
+                        if row.get("Størrelse"):
+                            st.write(f"**Størrelse:** {row['Størrelse']}")
+                        if row.get("Ferdig_Dato"):
+                            st.write(f"**Ferdig dato:** {row['Ferdig_Dato']}")
+                        if row["Status"] == schema.STATUS_SOLGT:
+                            st.write(f"**Kjøper:** {row['Kjøper']}")
+                        elif row["Status"] == schema.STATUS_GITT_BORT and row.get("Kjøper"):
+                            st.write(f"**Mottaker:** {row['Kjøper']}")
+                        st.write(f"**Notater:** {row['Notater']}")
+                    st.divider()
 
     with tab_rapport:
         st.header("Oversikt")
@@ -380,26 +452,31 @@ else:
 bg_settings = innstillinger.load_settings(st.secrets, conn if sheets_ok else None)
 innstillinger.apply_background_css(bg_settings)
 
-if sheets_ok:
-    df = hent_data(conn)
-else:
-    df = schema.ensure_schema(None)
+# Verk-data: Sheets når mulig, ellers lokal JSON så registrering fortsatt fungerer.
+works_conn = conn if sheets_ok and conn is not None else LocalWorksConnection()
+df = hent_data(works_conn)
 
 st.title("Galleri Uthuset")
+if "top_menu" not in st.session_state:
+    st.session_state["top_menu"] = "Startside"
 menu = st.radio(
     "Meny",
-    options=["Startside", "Innlogging", "Kunstnere", "Galleri"],
+    options=MENU_OPTIONS,
     horizontal=True,
-    label_visibility="visible",
+    key="top_menu",
 )
 
 if menu == "Startside":
     render_startside(df)
-elif menu == "Innlogging":
-    if not sheets_ok:
-        st.error("Innlogging/kunstnerportal krever Google Sheets-tilkobling.")
-    else:
-        render_artist_workspace(conn, store, storage_status, drive_service, backup_folder_id)
+elif menu == "Kunstnerportal":
+    render_artist_workspace(
+        works_conn,
+        store,
+        storage_status,
+        drive_service,
+        backup_folder_id,
+        sheets_ok=sheets_ok,
+    )
 elif menu == "Kunstnere":
     render_kunstnere(df)
 else:

@@ -293,7 +293,7 @@ def render_add_section(
             name = f"kamera_{dt.datetime.now().strftime('%Y%m%d_%H%M%S')}.jpg"
             payloads.append((camera_file.getvalue(), name, "image/jpeg"))
         for uf in uploaded_files:
-            payloads.append((uf.getvalue(), uf.name, _guess_mimetype(uf.name)))
+            payloads.append((uf.getvalue(), uf.name, image_store._guess_mimetype(uf.name)))
 
         try:
             with st.spinner("Lagrer bilde(r) og oppdaterer Sheets…"):
