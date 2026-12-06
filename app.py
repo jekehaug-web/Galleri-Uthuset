@@ -126,31 +126,24 @@ def _work_by_artist(df: pd.DataFrame) -> dict[str, pd.DataFrame]:
     return dict(sorted(grouped.items(), key=lambda item: item[0].lower()))
 
 
-def render_startside(df: pd.DataFrame) -> None:
-    st.subheader("Felles startside")
-    st.caption("Utvalgte verk fra kunstnere. Inntil 2 bilder per kunstner roteres automatisk.")
-    cta1, cta2 = st.columns([2, 1])
-    with cta1:
-        st.info("For å registrere/importere nye verk: åpne **Kunstnerportal** (Galleri admin).")
-    with cta2:
-        if st.button("Åpne Kunstnerportal", type="primary", use_container_width=True):
-            st.session_state["top_menu"] = "Kunstnerportal"
-            st.rerun()
+@st.fragment(run_every=datetime.timedelta(seconds=12))
+def _startside_rotasjon(work: pd.DataFrame) -> None:
+    """Roterer utvalgte verk uten helsiders reload (kun denne fragmenten)."""
     rotate_seconds = 12
-    st.markdown(
-        f"<meta http-equiv='refresh' content='{rotate_seconds}'>",
-        unsafe_allow_html=True,
+    st.caption(
+        f"Automatisk rotasjon ca. hver {rotate_seconds}. sekund "
+        "(kun startside-visningen — Kunstnerportal lastes ikke på nytt)."
     )
-    st.caption(f"Automatisk rotasjon ca. hver {rotate_seconds}. sekund.")
-    work = schema.ensure_schema(df)
-    if work.empty:
-        st.info("Ingen verk registrert ennå. Bruk Kunstnerportal → Galleri admin.")
-        return
-    if st.button("🔄 Roter nå"):
-        st.rerun()
+    if st.button("🔄 Roter nå", key="startside_roter_naa"):
+        st.session_state["startside_rotate_nonce"] = (
+            int(st.session_state.get("startside_rotate_nonce", 0)) + 1
+        )
+        st.rerun(scope="fragment")
 
-    # Ny miks hvert tidsvindu uten server-side state.
-    time_bucket = int(datetime.datetime.now(datetime.timezone.utc).timestamp() // rotate_seconds)
+    nonce = int(st.session_state.get("startside_rotate_nonce", 0))
+    time_bucket = (
+        int(datetime.datetime.now(datetime.timezone.utc).timestamp() // rotate_seconds) + nonce
+    )
 
     selected_rows = []
     for _, chunk in _work_by_artist(work).items():
@@ -174,6 +167,24 @@ def render_startside(df: pd.DataFrame) -> None:
             title = row.get("Tittel") or "Uten tittel"
             caption = f"{artist} · {title}"
             show_gallery_image(row.get("Bilde_ID"), caption)
+
+
+def render_startside(df: pd.DataFrame) -> None:
+    st.subheader("Felles startside")
+    st.caption("Utvalgte verk fra kunstnere. Inntil 2 bilder per kunstner roteres automatisk.")
+    cta1, cta2 = st.columns([2, 1])
+    with cta1:
+        st.info("For å registrere/importere nye verk: åpne **Kunstnerportal** (Galleri admin).")
+    with cta2:
+        if st.button("Åpne Kunstnerportal", type="primary", use_container_width=True):
+            st.session_state["top_menu"] = "Kunstnerportal"
+            st.rerun()
+    work = schema.ensure_schema(df)
+    if work.empty:
+        st.info("Ingen verk registrert ennå. Bruk Kunstnerportal → Galleri admin.")
+        return
+    # Viktig: ingen <meta refresh> — den lastet hele appen på nytt hvert ~12. sekund.
+    _startside_rotasjon(work)
 
 
 def render_kunstnere(df: pd.DataFrame) -> None:
