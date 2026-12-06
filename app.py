@@ -17,6 +17,20 @@ st.set_page_config(page_title="Galleri Uthuset", page_icon="🎨", layout="wide"
 
 LOCAL_WORKS_PATH = da.STREAMLIT_DIR / "verk_local.json"
 MENU_OPTIONS = ["Startside", "Kunstnere", "Galleri", "Kunstnerportal"]
+PENDING_TOP_MENU_KEY = "pending_top_menu"
+
+
+def request_top_menu(target: str) -> None:
+    """Be om menybytte før neste script-kjøring (før radio-widget opprettes)."""
+    if target in MENU_OPTIONS:
+        st.session_state[PENDING_TOP_MENU_KEY] = target
+
+
+def apply_pending_top_menu() -> None:
+    """Må kalles før st.radio(..., key='top_menu')."""
+    pending = st.session_state.pop(PENDING_TOP_MENU_KEY, None)
+    if pending in MENU_OPTIONS:
+        st.session_state["top_menu"] = pending
 
 
 def get_backup_folder_id() -> str | None:
@@ -176,9 +190,14 @@ def render_startside(df: pd.DataFrame) -> None:
     with cta1:
         st.info("For å registrere/importere nye verk: åpne **Kunstnerportal** (Galleri admin).")
     with cta2:
-        if st.button("Åpne Kunstnerportal", type="primary", use_container_width=True):
-            st.session_state["top_menu"] = "Kunstnerportal"
-            st.rerun()
+        st.button(
+            "Åpne Kunstnerportal",
+            type="primary",
+            use_container_width=True,
+            on_click=request_top_menu,
+            args=("Kunstnerportal",),
+            key="cta_open_kunstnerportal",
+        )
     work = schema.ensure_schema(df)
     if work.empty:
         st.info("Ingen verk registrert ennå. Bruk Kunstnerportal → Galleri admin.")
@@ -468,6 +487,7 @@ works_conn = conn if sheets_ok and conn is not None else LocalWorksConnection()
 df = hent_data(works_conn)
 
 st.title("Galleri Uthuset")
+apply_pending_top_menu()
 if "top_menu" not in st.session_state:
     st.session_state["top_menu"] = "Startside"
 menu = st.radio(
