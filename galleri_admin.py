@@ -8,6 +8,7 @@ from typing import Any, Callable
 import pandas as pd
 import streamlit as st
 
+import galleri_access as access
 import galleri_schema as schema
 import image_store
 
@@ -124,6 +125,8 @@ def _metadata_form_fields(
     key_prefix: str,
     *,
     defaults: dict[str, Any] | None = None,
+    lock_kunstner: str | None = None,
+    kunstner_label: str = "Kunstner",
 ) -> dict[str, Any]:
     d = defaults or {}
     tittel = st.text_input(
@@ -131,12 +134,21 @@ def _metadata_form_fields(
         value=str(d.get("Tittel") or ""),
         key=f"{key_prefix}_tittel",
     ).strip()
-    kunstner = st.text_input(
-        "Kunstner",
-        value=str(d.get("Kunstner") or ""),
-        key=f"{key_prefix}_kunstner",
-        placeholder="Navn på kunstner",
-    ).strip()
+    if lock_kunstner is not None:
+        st.text_input(
+            "Kunstner",
+            value=lock_kunstner,
+            key=f"{key_prefix}_kunstner",
+            disabled=True,
+        )
+        kunstner = lock_kunstner
+    else:
+        kunstner = st.text_input(
+            kunstner_label,
+            value=str(d.get("Kunstner") or ""),
+            key=f"{key_prefix}_kunstner",
+            placeholder="Navn som vises på verket",
+        ).strip()
     col_a, col_b = st.columns(2)
     with col_a:
         ferdig = st.date_input(
@@ -211,18 +223,52 @@ def _metadata_form_fields(
     }
 
 
+def _artist_controls(
+    key_prefix: str,
+    *,
+    actor: access.User | None,
+    directory: access.Directory | None,
+    current_artist_id: str = "",
+) -> tuple[str | None, str | None]:
+    """Returner (valgt artist_id, låst visningsnavn).
+
+    Låst navn settes for kunstner, som ikke kan bytte artist_id.
+    Administrator velger artist_id og skriver visningsnavn selv.
+    """
+    if actor is None or directory is None:
+        return None, None
+    if actor.role == access.ROLE_KUNSTNER:
+        name = access.artist_display_name(directory, actor.artist_id, fallback=actor.navn)
+        return actor.artist_id, name
+    ids = access.artist_choice_ids(directory, current=current_artist_id)
+    current = str(current_artist_id or "").strip()
+    index = ids.index(current) if current in ids else 0
+    if directory.default_artist_id in ids and not current:
+        index = ids.index(directory.default_artist_id)
+    chosen = st.selectbox(
+        "Kunstner",
+        options=ids,
+        index=index,
+        format_func=lambda aid: access.artist_label(directory, aid),
+        key=f"{key_prefix}_artist_id",
+    )
+    return str(chosen), None
+
+
 def render_add_section(
     *,
     conn,
     df: pd.DataFrame,
     store: image_store.ImageStore | None,
     clear_cache: Callable[[], None],
+    actor: access.User | None = None,
+    directory: access.Directory | None = None,
 ) -> None:
     st.markdown("### Legg til verk")
     if store is None or not store.ready:
         st.error(
             "Bildelager er ikke klart. Import krever app-lager via service account "
-            "(`[connections.gsheets]` i Streamlit Secrets) — ikke Hannes egen Disk. "
+            "(`[connections.gsheets]` i Streamlit Secrets). "
             "Egen Disk er valgfri backup under **Backup / Disk**."
         )
         if store is not None and store.status.message:
@@ -232,7 +278,7 @@ def render_add_section(
     if store.status.backend == "service_account_drive":
         st.caption(
             "Bilder lagres i appens sky-mappe. "
-            "Hannes egen Disk er valgfri backup (Backup / Disk)."
+            "Egen Disk er valgfri backup (Backup / Disk)."
         )
     else:
         st.warning(store.status.message)
@@ -277,7 +323,16 @@ def render_add_section(
             "hvert bilde får egen rad (tittel får filnavn hvis du lar tittel stå tom)."
         )
 
-    fields = _metadata_form_fields("admin_new")
+    chosen_artist_id, locked_name = _artist_controls(
+        "admin_new",
+        actor=actor,
+        directory=directory,
+    )
+    fields = _metadata_form_fields(
+        "admin_new",
+        lock_kunstner=locked_name,
+        kunstner_label="Visningsnavn",
+    )
 
     can_save = bool(uploaded_files) or camera_file is not None
     if st.button("Lagre verk", type="primary", disabled=not can_save, key="admin_save_new"):
@@ -320,6 +375,15 @@ def render_add_section(
                     bilde_id = store.store(data, store_name, mimetype=mime)
                     row = schema.empty_row()
                     row.update(fields)
+                    if actor is not None and directory is not None:
+                        row.update(
+                            access.assign_artist(
+                                row,
+                                actor=actor,
+                                directory=directory,
+                                chosen_artist_id=chosen_artist_id,
+                            )
+                        )
                     row["Tittel"] = base_title
                     row["Dato_Opprettet"] = today
                     row["Bilde_ID"] = bilde_id
@@ -355,26 +419,37 @@ def render_edit_section(
     conn,
     df: pd.DataFrame,
     clear_cache: Callable[[], None],
+    actor: access.User | None = None,
+    directory: access.Directory | None = None,
 ) -> None:
     st.markdown("### Rediger metadata")
-    if df.empty:
+    work_full = schema.ensure_schema(df)
+    if actor is not None and directory is not None:
+        visible = access.filter_dataframe(
+            work_full,
+            actor,
+            default_artist_id=directory.default_artist_id,
+        )
+    else:
+        visible = work_full
+    if visible.empty:
         st.info("Ingen verk å redigere ennå. Legg til et bilde over.")
         return
 
-    work = schema.ensure_schema(df)
     labels = []
-    for pos, (_, row) in enumerate(work.iterrows()):
+    for pos, (_, row) in enumerate(visible.iterrows()):
         tittel = row.get("Tittel") or "Uten tittel"
         status = row.get("Status") or ""
         labels.append(f"{tittel} — {status} (#{pos})")
 
     pick = st.selectbox(
         "Velg verk",
-        options=list(range(len(work))),
+        options=list(range(len(visible))),
         format_func=lambda i: labels[i],
         key="admin_edit_pick",
     )
-    row = work.iloc[pick]
+    row = visible.iloc[pick]
+    src_index = visible.index[pick]
     bilde_id = row.get("Bilde_ID")
     kind, value = image_store.resolve_display_image(bilde_id)
     title = str(row.get("Tittel") or "")
@@ -386,9 +461,20 @@ def render_edit_section(
         st.caption("Dette verket har ingen Bilde_ID — metadata kan likevel oppdateres.")
 
     # Unik key-prefix per verk, så feltene lastes på nytt ved bytte.
-    row_key = str(row.get("Bilde_ID") or work.index[pick])
+    row_key = str(row.get("Bilde_ID") or src_index)
     defaults = {col: row.get(col) for col in schema.SCHEMA_COLUMNS}
-    fields = _metadata_form_fields(f"admin_edit_{row_key}", defaults=defaults)
+    chosen_artist_id, locked_name = _artist_controls(
+        f"admin_edit_{row_key}",
+        actor=actor,
+        directory=directory,
+        current_artist_id=str(row.get("artist_id") or ""),
+    )
+    fields = _metadata_form_fields(
+        f"admin_edit_{row_key}",
+        defaults=defaults,
+        lock_kunstner=locked_name,
+        kunstner_label="Visningsnavn",
+    )
 
     col_save, col_hint = st.columns([1, 2])
     with col_save:
@@ -401,10 +487,24 @@ def render_edit_section(
             st.warning("Navn / tittel kan ikke være tom.")
             return
         try:
-            updated = work.copy()
-            idx = updated.index[pick]
+            if actor is not None and directory is not None:
+                if not access.can_edit_artwork(
+                    actor,
+                    row.get("artist_id"),
+                    default_artist_id=directory.default_artist_id,
+                ):
+                    st.error("Du kan ikke endre dette verket.")
+                    return
+                fields = access.assign_artist(
+                    fields,
+                    actor=actor,
+                    directory=directory,
+                    chosen_artist_id=chosen_artist_id,
+                    existing_artist_id=str(row.get("artist_id") or ""),
+                )
+            updated = work_full.copy()
             for key, value in fields.items():
-                updated.at[idx, key] = value
+                updated.at[src_index, key] = value
             # Behold Dato_Opprettet og Bilde_ID
             updated = schema.ensure_schema(updated)
             conn.update(data=updated[schema.SCHEMA_COLUMNS])
@@ -421,12 +521,17 @@ def render_galleri_admin_tab(
     df: pd.DataFrame,
     store: image_store.ImageStore | None,
     clear_cache: Callable[[], None],
+    actor: access.User | None = None,
+    directory: access.Directory | None = None,
 ) -> None:
     st.subheader("Galleri admin")
     st.write(
         "Her legger du inn nye verk (filvalg eller kamera) og redigerer metadata "
         "på bilder som allerede er importert."
     )
+    if actor is not None and actor.role == access.ROLE_KUNSTNER and directory is not None:
+        name = access.artist_display_name(directory, actor.artist_id, fallback=actor.navn)
+        st.caption(f"Du registrerer verk for {name}.")
 
     work = schema.ensure_schema(df)
     sub_add, sub_edit = st.tabs(["➕ Legg til", "✏️ Rediger"])
@@ -437,7 +542,15 @@ def render_galleri_admin_tab(
             df=work,
             store=store,
             clear_cache=clear_cache,
+            actor=actor,
+            directory=directory,
         )
 
     with sub_edit:
-        render_edit_section(conn=conn, df=work, clear_cache=clear_cache)
+        render_edit_section(
+            conn=conn,
+            df=work,
+            clear_cache=clear_cache,
+            actor=actor,
+            directory=directory,
+        )

@@ -6,6 +6,7 @@ from streamlit_gsheets import GSheetsConnection
 
 import auth_gate
 import drive_auth as da
+import galleri_access as access
 import galleri_admin
 import galleri_schema as schema
 import image_store
@@ -13,6 +14,20 @@ import innstillinger
 import wizard_drive
 
 st.set_page_config(page_title="Galleri Uthuset", page_icon="🎨", layout="wide")
+
+
+def render_wordmark() -> None:
+    """Tekstplassholder for logo. Logo er ikke klar i fase 1."""
+    st.markdown(
+        """
+<div style="padding:0.15rem 0 0.35rem 0;">
+  <div style="font-size:1.35rem;letter-spacing:0.16em;font-weight:600;text-transform:uppercase;line-height:1.2;">
+    Galleri Uthuset
+  </div>
+</div>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 def get_backup_folder_id() -> str | None:
@@ -169,23 +184,44 @@ def render_galleri_butikk(df: pd.DataFrame) -> None:
 def render_artist_workspace(conn, store, storage_status, drive_service, backup_folder_id) -> None:
     if not auth_gate.render_login_gate(st.secrets):
         st.stop()
+    user = auth_gate.current_user(st.secrets)
+    if not access.can_access_workspace(user):
+        st.stop()
+    assert user is not None
+    directory = access.load_directory(st.secrets)
     auth_gate.render_user_chip()
-    st.subheader("Innlogging / kunstnerportal")
-    if not auth_gate.auth_required(st.secrets):
-        auth_gate.render_auth_setup_banner(st.secrets)
-    status = wizard_drive.render_connection_banner()
+    if user.role == access.ROLE_ADMIN:
+        st.subheader("Administrasjon")
+        st.caption("Du ser og kan endre verk for alle kunstnere.")
+        wizard_drive.render_connection_banner()
+    else:
+        artist_name = access.artist_display_name(directory, user.artist_id, fallback=user.navn)
+        st.subheader("Ditt galleri")
+        st.caption(f"Du kan bare se og endre verk for {artist_name}.")
+    status = da.connection_status(st.secrets)
 
-    df = hent_data(conn)
-    tab_galleri, tab_admin, tab_registrer, tab_rapport, tab_backup, tab_innstillinger = st.tabs(
-        [
-            "🖼️ Galleri",
-            "🛠️ Galleri admin",
-            "➕ Registrer Verk",
-            "📊 Rapporter & Statistikk",
-            "☁️ Backup / Disk",
-            "⚙️ Innstillinger",
-        ]
+    df_all = hent_data(conn)
+    df = access.filter_dataframe(
+        df_all,
+        user,
+        default_artist_id=directory.default_artist_id,
     )
+    tab_labels = [
+        "🖼️ Galleri",
+        "🛠️ Galleri admin",
+        "➕ Registrer Verk",
+        "📊 Rapporter & Statistikk",
+        "☁️ Backup / Disk",
+    ]
+    if user.role == access.ROLE_ADMIN:
+        tab_labels.append("⚙️ Innstillinger")
+    tab_map = dict(zip(tab_labels, st.tabs(tab_labels)))
+    tab_galleri = tab_map["🖼️ Galleri"]
+    tab_admin = tab_map["🛠️ Galleri admin"]
+    tab_registrer = tab_map["➕ Registrer Verk"]
+    tab_rapport = tab_map["📊 Rapporter & Statistikk"]
+    tab_backup = tab_map["☁️ Backup / Disk"]
+    tab_innstillinger = tab_map.get("⚙️ Innstillinger")
 
     with tab_galleri:
         st.subheader("Mitt galleri")
@@ -216,9 +252,11 @@ def render_artist_workspace(conn, store, storage_status, drive_service, backup_f
     with tab_admin:
         galleri_admin.render_galleri_admin_tab(
             conn=conn,
-            df=df,
+            df=df_all,
             store=store,
             clear_cache=hent_data.clear,
+            actor=user,
+            directory=directory,
         )
 
     with tab_registrer:
@@ -235,7 +273,31 @@ def render_artist_workspace(conn, store, storage_status, drive_service, backup_f
             col1, col2 = st.columns(2)
             with col1:
                 tittel = st.text_input("Tittel på verket")
-                kunstner = st.text_input("Kunstner")
+                if user.role == access.ROLE_KUNSTNER:
+                    kunstner = access.artist_display_name(
+                        directory, user.artist_id, fallback=user.navn
+                    )
+                    chosen_artist_id = user.artist_id
+                    st.text_input("Kunstner", value=kunstner, disabled=True)
+                else:
+                    artist_ids = access.artist_choice_ids(
+                        directory, current=directory.default_artist_id
+                    )
+                    default_index = (
+                        artist_ids.index(directory.default_artist_id)
+                        if directory.default_artist_id in artist_ids
+                        else 0
+                    )
+                    chosen_artist_id = st.selectbox(
+                        "Kunstner",
+                        options=artist_ids,
+                        index=default_index,
+                        format_func=lambda aid: access.artist_label(directory, aid),
+                    )
+                    kunstner = st.text_input(
+                        "Visningsnavn",
+                        value=access.artist_display_name(directory, chosen_artist_id),
+                    )
                 pris = st.number_input("Pris (NOK)", min_value=0, step=100)
                 status_verk = st.selectbox("Status", schema.STATUS_OPTIONS)
             with col2:
@@ -265,23 +327,30 @@ def render_artist_workspace(conn, store, storage_status, drive_service, backup_f
                             bilde_id = store.store(valgt_bilde.getvalue(), filnavn)
                             ny = schema.empty_row()
                             ny.update(
-                                {
-                                    "Dato_Opprettet": dato_opprettet.strftime("%Y-%m-%d"),
-                                    "Ferdig_Dato": dato_opprettet.strftime("%Y-%m-%d"),
-                                    "Tittel": tittel,
-                                    "Kunstner": kunstner,
-                                    "Pris": pris,
-                                    "Status": schema.normalize_status(status_verk),
-                                    "Vis_Paa_Startside": "ja" if vis_start else "nei",
-                                    "Vis_Paa_Kunstnerside": "ja" if vis_kunstner else "nei",
-                                    "Vis_I_Nettbutikk": "ja" if vis_butikk else "nei",
-                                    "Kjøper": kjøper,
-                                    "Bilde_ID": bilde_id,
-                                    "Notater": notater,
-                                }
+                                access.assign_artist(
+                                    {
+                                        "Dato_Opprettet": dato_opprettet.strftime("%Y-%m-%d"),
+                                        "Ferdig_Dato": dato_opprettet.strftime("%Y-%m-%d"),
+                                        "Tittel": tittel,
+                                        "Kunstner": kunstner,
+                                        "Pris": pris,
+                                        "Status": schema.normalize_status(status_verk),
+                                        "Vis_Paa_Startside": "ja" if vis_start else "nei",
+                                        "Vis_Paa_Kunstnerside": "ja" if vis_kunstner else "nei",
+                                        "Vis_I_Nettbutikk": "ja" if vis_butikk else "nei",
+                                        "Kjøper": kjøper,
+                                        "Bilde_ID": bilde_id,
+                                        "Notater": notater,
+                                    },
+                                    actor=user,
+                                    directory=directory,
+                                    chosen_artist_id=chosen_artist_id,
+                                )
                             )
                             ny_rad = pd.DataFrame([ny])
-                            oppdatert = schema.ensure_schema(pd.concat([df, ny_rad], ignore_index=True))
+                            oppdatert = schema.ensure_schema(
+                                pd.concat([df_all, ny_rad], ignore_index=True)
+                            )
                             conn.update(data=oppdatert[schema.SCHEMA_COLUMNS])
                             hent_data.clear()
                             st.success(f"«{tittel}» er lagret.")
@@ -298,11 +367,17 @@ def render_artist_workspace(conn, store, storage_status, drive_service, backup_f
             st.dataframe(df, use_container_width=True)
 
     with tab_backup:
-        st.info(
-            f"App-lager nå: **{storage_status.backend}**"
-            + (f" · mappe «{storage_status.folder_name}»" if storage_status.folder_name else "")
-            + (" · varig" if storage_status.durable else " · ikke Cloud-varig")
-        )
+        if user.role == access.ROLE_ADMIN:
+            st.info(
+                f"App-lager nå: **{storage_status.backend}**"
+                + (f" · mappe «{storage_status.folder_name}»" if storage_status.folder_name else "")
+                + (" · varig" if storage_status.durable else " · ikke Cloud-varig")
+            )
+        else:
+            st.caption(
+                "Her kan du koble din egen Google Disk som ekstra kopi. "
+                "Appen beholder bildene i sitt eget lager."
+            )
         show = st.session_state.get("show_wizard", True)
         if not status.get("using_own_drive"):
             show = True
@@ -316,14 +391,15 @@ def render_artist_workspace(conn, store, storage_status, drive_service, backup_f
                 st.success(f"Markert: {stamp}")
                 st.rerun()
 
-    with tab_innstillinger:
-        innstillinger.render_innstillinger_tab(
-            secrets=st.secrets,
-            conn=conn,
-            df=df,
-            drive_service=drive_service or (store._sa_service if store else None),
-            folder_id=backup_folder_id or (storage_status.folder_id or ""),
-        )
+    if tab_innstillinger is not None:
+        with tab_innstillinger:
+            innstillinger.render_innstillinger_tab(
+                secrets=st.secrets,
+                conn=conn,
+                df=df_all,
+                drive_service=drive_service or (store._sa_service if store else None),
+                folder_id=backup_folder_id or (storage_status.folder_id or ""),
+            )
 
 sheets_ok = True
 drive_service = None  # bruker-OAuth (backup)
@@ -385,7 +461,7 @@ if sheets_ok:
 else:
     df = schema.ensure_schema(None)
 
-st.title("Galleri Uthuset")
+render_wordmark()
 menu = st.radio(
     "Meny",
     options=["Startside", "Innlogging", "Kunstnere", "Galleri"],
@@ -396,8 +472,17 @@ menu = st.radio(
 if menu == "Startside":
     render_startside(df)
 elif menu == "Innlogging":
+    if not auth_gate.render_login_gate(st.secrets):
+        st.stop()
     if not sheets_ok:
-        st.error("Innlogging/kunstnerportal krever Google Sheets-tilkobling.")
+        auth_gate.render_user_chip()
+        logged_in = auth_gate.current_user(st.secrets)
+        role = access.role_label(logged_in.role) if logged_in else ""
+        st.error(
+            "Du er logget inn"
+            + (f" som {role}" if role else "")
+            + ", men Google Sheets er ikke tilkoblet. Registrering er derfor stengt."
+        )
     else:
         render_artist_workspace(conn, store, storage_status, drive_service, backup_folder_id)
 elif menu == "Kunstnere":

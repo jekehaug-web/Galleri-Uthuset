@@ -5,11 +5,14 @@ from __future__ import annotations
 import pandas as pd
 
 # Alle kolonner vi skriver til Sheets (rekkefølge = ark-rekkefølge).
+# artist_id er stabil nøkkel (ikke visningsnavnet Kunstner). Dato_Solgt og
+# Bilde_URL fra det gamle arket er ikke tatt inn her.
 SCHEMA_COLUMNS: list[str] = [
     "Dato_Opprettet",
     "Ferdig_Dato",
     "Tittel",
     "Kunstner",
+    "artist_id",
     "Type",
     "Størrelse",
     "Pris",

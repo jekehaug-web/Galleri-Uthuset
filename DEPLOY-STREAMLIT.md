@@ -37,29 +37,37 @@ I Google Cloud: legg Cloud-URL-en som autorisert omdirigerings-URI på OAuth-kli
 
 ### Pålogging (passord og/eller Google)
 
-Når minst én metode er satt under secrets, kreves innlogging. Etter login åpnes **Galleri** (eget arkiv) først.
-
-**A) Passord** — legg til:
-
-```toml
-[galleri.auth]
-password = "et-sterkt-passord-kun-i-secrets"
-# Valgfritt: begrens Google-kontoer (hvis Google også er på)
-# allowed_emails = ["hanne@example.com"]
-```
-
-Alternativt lagre SHA-256 i stedet for klartekst:
+Kunstnerportalen (**Innlogging** i menyen) krever en bruker med rolle. Besøkende har ingen konto. `allowed_emails` gjelder både passord og Google. Passord lagres som bcrypt per bruker, ikke som ett felles klartekstpassord.
 
 ```bash
-python -c "import hashlib; print(hashlib.sha256(b'DITT_PASSORD').hexdigest())"
+python scripts/hash_password.py
 ```
 
 ```toml
 [galleri.auth]
-password_hash = "hex-fra-kommandoen-over"
+allowed_emails = ["jensenham@gmail.com", "johnny@example.com"]
+
+[galleri]
+default_artist_id = "hanne"
+
+[[galleri.users]]
+email = "jensenham@gmail.com"
+rolle = "kunstner"
+artist_id = "hanne"
+navn = "Hanne"
+password_hash = "LIM-INN-BCRYPT-HASH"
+
+[[galleri.users]]
+email = "johnny@example.com"
+rolle = "admin"
+artist_id = ""
+navn = "Johnny"
+password_hash = "LIM-INN-BCRYPT-HASH"
 ```
 
-**B) Google-innlogging (Streamlit OIDC / `st.login`)** — egen OAuth-klient eller samme Web-klient med ekstra redirect:
+Bytt `johnny@example.com` til Johnnys egen e-post i **både** listen og admin-brukeren. Felt-for-felt: `.streamlit/secrets-paalogging.eksempel.toml`.
+
+**Google-innlogging (Streamlit OIDC / `st.login`)** — egen OAuth-klient eller samme Web-klient med ekstra redirect:
 
 1. Google Cloud Console → APIs & Services → Credentials → OAuth 2.0 Client (Web application)
 2. Authorized redirect URIs (begge trengs hvis du også bruker Drive-veiviseren):
@@ -80,7 +88,7 @@ server_metadata_url = "https://accounts.google.com/.well-known/openid-configurat
 
 Merk: `[auth]` (app-pålogging) og `[galleri.oauth]` (Drive-backup) er **to ulike** OAuth-bruksområder. De kan dele samme `client_id`/`client_secret` hvis begge redirect-URI-ene er registrert.
 
-Midlertidig åpne appen uten login: `[galleri.auth] require = false`.
+Google-kontoen må stå i `allowed_emails` **og** i `[[galleri.users]]` med rolle. `require = false` åpner ikke registrering.
 
 ### Bakgrunn (Innstillinger)
 
@@ -140,10 +148,10 @@ app_storage_folder_name = "Galleri Uthuset – App-lager"
 | Spreadsheet must be specified | Secrets mangler `spreadsheet = "https://..."` under `[connections.gsheets]` |
 | Permission denied (Sheets) | Del arket med service account-e-posten |
 | Import feiler / tomt etter lagring | Primærlager = SA-Drive, ikke OAuth. Aktiver Drive API; sjekk feilmeldingen øverst i appen |
-| Ingen login-skjerm | Secrets mangler `[galleri.auth]` / `[auth]` — appen viser oppsettsbanner. Legg til passord eller Google-OIDC |
+| Ingen login-skjerm / kan ikke redigere | Legg inn `[[galleri.users]]` med bcrypt-hash og/eller `[auth]`. Uten metode viser **Innlogging** et oppsettsbanner, og portalen er stengt |
 | Drive OAuth feiler | Sjekk at redirect URI matcher Cloud/lokal URL; at Hanne er testbruker på samtykkeskjermen |
 | Mangler refresh_token | Logg inn på nytt med `prompt=consent`, eller kjør `scripts/drive_oauth_connect.py` |
 | Tomt galleri | Sjekk at arket har riktige kolonner og data; at import faktisk lagret rad + Bilde_ID |
 | Google-login feiler / Authlib | `pip install 'streamlit[auth]'` (står i requirements); sjekk at redirect ender med `/oauth2callback` |
-| Feil passord / ingen login | Sjekk `[galleri.auth]` i Cloud Secrets; `require = false` midlertidig ved feilsøking |
+| Feil e-post eller passord | Sjekk at e-posten finnes i både `allowed_emails` og `[[galleri.users]]`, og at `password_hash` er bcrypt fra `scripts/hash_password.py` |
 | Bakgrunn huskes ikke i Cloud | Opprett arket `Innstillinger` (Nøkkel/Verdi) i samme Google-regneark |

@@ -1,8 +1,11 @@
+# Lyst, nøytralt tema for fase 1. Kunstverk skal ikke ligge på mørk bakgrunn.
+# Logo er ikke klar: appen viser teksten «Galleri Uthuset» som plassholder.
 [theme]
-primaryColor = "#d946ef"
-backgroundColor = "#0f172a"
-secondaryBackgroundColor = "#1e293b"
-textColor = "#f8fafc"
+base = "light"
+primaryColor = "#3e4c46"
+backgroundColor = "#f7f4ef"
+secondaryBackgroundColor = "#ebe4da"
+textColor = "#1c1917"
 font = "sans serif"
 
 [server]

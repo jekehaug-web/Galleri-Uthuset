@@ -1,19 +1,24 @@
-"""Pålogging for Hanne-fasen: passord og/eller Google (Streamlit OIDC)."""
+"""Pålogging: passord (bcrypt, per bruker) og/eller Google (Streamlit OIDC).
+
+Roller (admin, kunstner) og artist_id kommer fra [[galleri.users]] i secrets.
+Besøkende er ikke innlogget. Klartekstpassord godtas ikke.
+"""
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 from typing import Any
 
 import streamlit as st
 
 import drive_auth as da
+import galleri_access as access
 
 
 SESSION_AUTH_KEY = "galleri_authenticated"
 SESSION_METHOD_KEY = "galleri_auth_method"
 SESSION_LABEL_KEY = "galleri_auth_label"
+SESSION_EMAIL_KEY = "galleri_auth_email"
+SESSION_ROLE_KEY = "galleri_auth_role"
 
 
 def _safe_get(secrets: Any, *keys: str, default: Any = None) -> Any:
@@ -21,9 +26,7 @@ def _safe_get(secrets: Any, *keys: str, default: Any = None) -> Any:
 
 
 def password_configured(secrets: Any) -> bool:
-    pwd = _safe_get(secrets, "galleri", "auth", "password")
-    pwd_hash = _safe_get(secrets, "galleri", "auth", "password_hash")
-    return bool(pwd) or bool(pwd_hash)
+    return access.password_method_configured(access.load_directory(secrets))
 
 
 def google_auth_configured(secrets: Any) -> bool:
@@ -42,69 +45,73 @@ def google_auth_configured(secrets: Any) -> bool:
 
 
 def auth_required(secrets: Any) -> bool:
-    """Krev innlogging når minst én metode er konfigurert."""
+    """Om minst én innloggingsmetode er konfigurert og ikke skrudd av.
+
+    ``require = false`` skjuler ikke redigering. Kunstnerportalen krever
+    likevel en innlogget administrator eller kunstner.
+    """
     explicit = _safe_get(secrets, "galleri", "auth", "require")
     if explicit is False or explicit == "false":
         return False
     return password_configured(secrets) or google_auth_configured(secrets)
 
 
-def _verify_password(secrets: Any, candidate: str) -> bool:
-    expected = _safe_get(secrets, "galleri", "auth", "password")
-    expected_hash = _safe_get(secrets, "galleri", "auth", "password_hash")
-    if expected_hash:
-        digest = hashlib.sha256(candidate.encode("utf-8")).hexdigest()
-        return hmac.compare_digest(digest, str(expected_hash).strip().lower())
-    if expected is None:
-        return False
-    return hmac.compare_digest(candidate, str(expected))
-
-
-def _allowed_google_emails(secrets: Any) -> list[str]:
-    raw = _safe_get(secrets, "galleri", "auth", "allowed_emails", default=None)
-    if raw is None:
-        return []
-    if isinstance(raw, str):
-        return [e.strip().lower() for e in raw.split(",") if e.strip()]
-    try:
-        return [str(e).strip().lower() for e in raw if str(e).strip()]
-    except TypeError:
-        return []
-
-
-def _google_user_ok(secrets: Any) -> tuple[bool, str | None]:
-    """Sjekk st.user etter Google-innlogging. Returnerer (ok, visningsnavn)."""
+def _google_email() -> str | None:
     try:
         user = st.user
         if not getattr(user, "is_logged_in", False):
-            return False, None
+            return None
     except Exception:
-        return False, None
-
+        return None
     email = (getattr(user, "email", None) or "").strip().lower()
-    name = getattr(user, "name", None) or email or "Google-bruker"
-    allowed = _allowed_google_emails(secrets)
-    if allowed and email not in allowed:
-        return False, None
-    return True, str(name)
+    return email or None
 
 
-def is_authenticated(secrets: Any) -> bool:
-    if st.session_state.get(SESSION_AUTH_KEY):
-        return True
-    ok, label = _google_user_ok(secrets)
-    if ok:
-        st.session_state[SESSION_AUTH_KEY] = True
-        st.session_state[SESSION_METHOD_KEY] = "google"
-        st.session_state[SESSION_LABEL_KEY] = label
-        return True
-    return False
+def _persist(user: access.User, method: str) -> None:
+    st.session_state[SESSION_AUTH_KEY] = True
+    st.session_state[SESSION_METHOD_KEY] = method
+    st.session_state[SESSION_EMAIL_KEY] = user.email
+    st.session_state[SESSION_LABEL_KEY] = user.navn or user.email
+    st.session_state[SESSION_ROLE_KEY] = user.role
+
+
+def _clear_session() -> None:
+    for key in (
+        SESSION_AUTH_KEY,
+        SESSION_METHOD_KEY,
+        SESSION_LABEL_KEY,
+        SESSION_EMAIL_KEY,
+        SESSION_ROLE_KEY,
+    ):
+        st.session_state.pop(key, None)
+
+
+def current_user(secrets: Any) -> access.User | None:
+    """Innlogget administrator eller kunstner, ellers None."""
+    directory = access.load_directory(secrets)
+    if (
+        st.session_state.get(SESSION_METHOD_KEY) == "password"
+        and st.session_state.get(SESSION_AUTH_KEY)
+    ):
+        email = st.session_state.get(SESSION_EMAIL_KEY) or ""
+        result = access.authorize_email(directory, str(email))
+        if result.user is not None:
+            _persist(result.user, "password")
+            return result.user
+        _clear_session()
+
+    google_email = _google_email()
+    if google_email:
+        result = access.authorize_email(directory, google_email)
+        if result.user is not None:
+            _persist(result.user, "google")
+            return result.user
+        return None
+    return None
 
 
 def logout() -> None:
-    st.session_state.pop(SESSION_AUTH_KEY, None)
-    st.session_state.pop(SESSION_METHOD_KEY, None)
-    st.session_state.pop(SESSION_LABEL_KEY, None)
+    _clear_session()
     try:
         if getattr(st.user, "is_logged_in", False):
             st.logout()
@@ -119,23 +126,18 @@ def render_user_chip() -> None:
     if method in ("åpen", ""):
         return
     label = st.session_state.get(SESSION_LABEL_KEY) or "Innlogget"
+    role = access.role_label(str(st.session_state.get(SESSION_ROLE_KEY) or ""))
+    via = "Google" if method == "google" else "passord" if method == "password" else method
     cols = st.columns([6, 2, 1])
     with cols[0]:
-        if method == "google":
-            st.caption(f"Innlogget med Google · {label}")
-        elif method == "password":
-            st.caption("Innlogget med passord")
-        else:
-            st.caption(f"Innlogget · {label}")
+        st.caption(f"Innlogget som {label} · {role} · {via}")
     with cols[2]:
         if st.button("Logg ut", use_container_width=True):
             logout()
 
 
 def render_auth_setup_banner(secrets: Any) -> None:
-    """Synlig melding når pålogging ikke er aktiv (ikke blank/«ødelagt»)."""
-    if auth_required(secrets):
-        return
+    """Synlig melding når pålogging ikke er aktiv."""
     explicit = _safe_get(secrets, "galleri", "auth", "require")
     disabled = explicit is False or explicit == "false"
     with st.expander(
@@ -144,93 +146,99 @@ def render_auth_setup_banner(secrets: Any) -> None:
     ):
         if disabled:
             st.info(
-                "`[galleri.auth] require = false` er satt — appen er åpen uten login. "
-                "Fjern/sett `require = true` og legg til passord eller Google-auth for å vise innlogging."
+                "`[galleri.auth] require = false` er satt. "
+                "Det åpner ikke registrering. Fjern flagget og legg inn brukere for å logge inn."
             )
         else:
             st.warning(
-                "Ingen innloggingsmetode er konfigurert i Streamlit Secrets, "
-                "så appen er åpen uten login-skjerm."
+                "Ingen innloggingsmetode er konfigurert, så registrering og redigering er stengt."
             )
         st.markdown(
             """
-For å vise **Logg inn**-skjermen, legg til minst én metode i Cloud Secrets:
+Legg inn brukere i Streamlit Secrets. Passord lagres som **bcrypt-hash**, aldri i klartekst.
 
-**Passord**
-```toml
-[galleri.auth]
-password = "et-sterkt-passord"
+```bash
+python scripts/hash_password.py
 ```
 
-**og/eller Google** (`[auth]` med `client_id`, `client_secret`, `cookie_secret`,
-`redirect_uri` → `…/oauth2callback`, `server_metadata_url`).
+```toml
+[galleri.auth]
+allowed_emails = ["jensenham@gmail.com", "johnny@example.com"]
 
-Se **DEPLOY-STREAMLIT.md**.
+[[galleri.users]]
+email = "jensenham@gmail.com"
+rolle = "kunstner"
+artist_id = "hanne"
+navn = "Hanne"
+password_hash = "LIM-INN-BCRYPT-HASH"
+```
+
+Google krever i tillegg `[auth]` med `client_id`, `client_secret`, `cookie_secret`,
+`redirect_uri` (må ende med `/oauth2callback`) og `server_metadata_url`.
+
+Se `.streamlit/secrets-paalogging.eksempel.toml` og README.
             """
         )
 
 
 def render_login_gate(secrets: Any) -> bool:
     """
-    Vis påloggingsskjerm. Returnerer True hvis brukeren er autentisert
-    (eller auth ikke er påkrevd).
+    Vis påloggingsskjerm. Returnerer True når en administrator eller kunstner
+    er innlogget. Besøkende slipper ikke inn i kunstnerportalen.
     """
-    if not auth_required(secrets):
-        st.session_state.setdefault(SESSION_AUTH_KEY, True)
-        st.session_state.setdefault(SESSION_METHOD_KEY, "åpen")
-        st.session_state.setdefault(SESSION_LABEL_KEY, "uten pålogging")
-        # Banner vises i app.py etter tittel — ikke blank login-tilstand
+    user = current_user(secrets)
+    if access.can_access_workspace(user):
         return True
 
-    if is_authenticated(secrets):
-        return True
+    directory = access.load_directory(secrets)
+    google_email = _google_email()
+    if google_email:
+        denied = access.authorize_email(directory, google_email)
+        if denied.user is None:
+            st.error(access.denial_message(denied, email=google_email, google=True))
+            if st.button("Logg ut av Google"):
+                logout()
 
-    # Google kan ha feilet pga e-postfilter
-    try:
-        if getattr(st.user, "is_logged_in", False):
-            allowed = _allowed_google_emails(secrets)
-            email = (getattr(st.user, "email", None) or "").strip().lower()
-            if allowed and email not in allowed:
-                st.error(
-                    f"Kontoen «{email}» har ikke tilgang. "
-                    "Be Johnny legge e-posten til i allowed_emails."
-                )
-                if st.button("Prøv en annen Google-konto"):
-                    st.logout()
-                st.stop()
-    except Exception:
-        pass
-
-    st.title("Galleri Uthuset")
-    st.subheader("Logg inn")
-    st.write(
-        "Dette er Hannes private bildearkiv. "
-        "Logg inn for å åpne **ditt galleri**."
-    )
-
-    has_pwd = password_configured(secrets)
+    has_pwd = access.password_method_configured(directory)
     has_google = google_auth_configured(secrets)
 
+    st.subheader("Logg inn")
     if not has_pwd and not has_google:
-        st.warning("Pålogging er markert som påkrevd, men ingen metode er konfigurert.")
-        st.info(
-            "Sett `[galleri.auth] password` og/eller Streamlit `[auth]` "
-            "(Google) i secrets. Se DEPLOY-STREAMLIT.md."
-        )
+        render_auth_setup_banner(secrets)
         st.stop()
+
+    if has_pwd and has_google:
+        st.write(
+            "Logg inn med e-post og passord, eller med Google, "
+            "for å registrere og redigere verk."
+        )
+    elif has_google:
+        st.write("Logg inn med Google for å registrere og redigere verk.")
+    else:
+        st.write("Logg inn med e-post og passord for å registrere og redigere verk.")
+
+    require_flag = _safe_get(secrets, "galleri", "auth", "require")
+    if require_flag is False or require_flag == "false":
+        st.caption(
+            "`require = false` skrur ikke av rollekontrollen. "
+            "Du må fortsatt logge inn for å registrere verk."
+        )
 
     if has_pwd:
         with st.form("passord_login"):
+            email = st.text_input("E-post")
             pwd = st.text_input("Passord", type="password")
             submitted = st.form_submit_button("Logg inn med passord", type="primary")
             if submitted:
-                if _verify_password(secrets, pwd):
-                    st.session_state[SESSION_AUTH_KEY] = True
-                    st.session_state[SESSION_METHOD_KEY] = "password"
-                    st.session_state[SESSION_LABEL_KEY] = "passord"
-                    st.rerun()
+                if not str(email).strip() or not pwd:
+                    st.error("Skriv inn e-post og passord.")
                 else:
-                    st.error("Feil passord.")
+                    result = access.authenticate_password(directory, email, pwd)
+                    if result.user is not None:
+                        _persist(result.user, "password")
+                        st.rerun()
+                    else:
+                        st.error(access.denial_message(result))
 
     if has_pwd and has_google:
         st.markdown("---")
@@ -238,7 +246,6 @@ def render_login_gate(secrets: Any) -> bool:
 
     if has_google:
         st.write("Logg inn med Google-kontoen din.")
-        # Navngitt provider hvis [auth.google] finnes
         provider = None
         if _safe_get(secrets, "auth", "google", "client_id"):
             provider = "google"
@@ -258,7 +265,9 @@ def render_login_gate(secrets: Any) -> bool:
                 )
         except Exception as err:
             st.error(f"Google-innlogging er ikke klar: {err}")
-            st.caption("Installer `Authlib` (`pip install 'streamlit[auth]'`) og sjekk `[auth]` i secrets.")
+            st.caption(
+                "Installer `Authlib` (`pip install 'streamlit[auth]'`) og sjekk `[auth]` i secrets."
+            )
 
     st.stop()
     return False
