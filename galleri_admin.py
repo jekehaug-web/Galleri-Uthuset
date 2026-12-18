@@ -246,12 +246,19 @@ def render_add_section(
             with st.expander("Slik fikser Johnny lagring (Shared Drive / OAuth)", expanded=False):
                 st.markdown(image_store.SA_QUOTA_GUIDANCE_NO)
     else:
-        st.warning(store.status.message)
-        if store.status.detail and image_store.is_sa_storage_quota_error(
-            Exception(store.status.detail)
-        ):
-            with st.expander("Slik fikser Johnny lagring (Shared Drive / OAuth)", expanded=True):
+        with st.expander("Teknisk: bildelager", expanded=False):
+            st.caption(store.status.message)
+            if store.status.detail:
+                st.caption(store.status.detail)
+            if store.status.detail and image_store.is_sa_storage_quota_error(
+                Exception(store.status.detail)
+            ):
                 st.markdown(image_store.SA_QUOTA_GUIDANCE_NO)
+            else:
+                st.caption(
+                    "Lokalt fungerer lagring. For sky: Shared Drive + "
+                    "`[connections.gsheets]` (se DEPLOY-STREAMLIT.md)."
+                )
 
     render_camera_access_help()
 

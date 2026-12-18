@@ -139,33 +139,28 @@ def render_auth_setup_banner(secrets: Any) -> None:
     explicit = _safe_get(secrets, "galleri", "auth", "require")
     disabled = explicit is False or explicit == "false"
     with st.expander(
-        "Pålogging er av" if disabled else "Pålogging er ikke satt opp",
-        expanded=True,
+        "Teknisk: pålogging er ikke aktiv" if not disabled else "Teknisk: pålogging er slått av",
+        expanded=False,
     ):
         if disabled:
-            st.info(
-                "`[galleri.auth] require = false` er satt — appen er åpen uten login. "
-                "Fjern/sett `require = true` og legg til passord eller Google-auth for å vise innlogging."
+            st.caption(
+                "Appen er åpen uten login (`require = false`). "
+                "Johnny kan slå på passord eller Google-auth i secrets når det trengs."
             )
         else:
-            st.warning(
-                "Ingen innloggingsmetode er konfigurert i Streamlit Secrets, "
-                "så appen er åpen uten login-skjerm."
+            st.caption(
+                "Ingen innloggingsmetode er satt i secrets ennå — appen er åpen uten login-skjerm."
             )
         st.markdown(
             """
-For å vise **Logg inn**-skjermen, legg til minst én metode i Cloud Secrets:
+For **Logg inn**-skjerm, legg til passord og/eller Google i Cloud Secrets:
 
-**Passord**
 ```toml
 [galleri.auth]
 password = "et-sterkt-passord"
 ```
 
-**og/eller Google** (`[auth]` med `client_id`, `client_secret`, `cookie_secret`,
-`redirect_uri` → `…/oauth2callback`, `server_metadata_url`).
-
-Se **DEPLOY-STREAMLIT.md**.
+Se **DEPLOY-STREAMLIT.md** for Google `[auth]`.
             """
         )
 
