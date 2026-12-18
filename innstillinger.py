@@ -163,14 +163,14 @@ def apply_background_css(settings: dict[str, Any]) -> None:
 <style>
 [data-testid="stAppViewContainer"] {{
   background-image:
-    linear-gradient(rgba(15, 23, 42, {dim}), rgba(15, 23, 42, {dim})),
+    linear-gradient(rgba(20, 24, 22, {dim}), rgba(20, 24, 22, {dim})),
     url("{safe}");
   background-size: cover;
   background-position: center;
   background-attachment: fixed;
 }}
 [data-testid="stHeader"] {{
-  background: rgba(15, 23, 42, 0.35);
+  background: rgba(20, 24, 22, 0.4);
 }}
 [data-testid="stToolbar"] {{
   background: transparent;

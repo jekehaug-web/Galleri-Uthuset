@@ -11,9 +11,10 @@ import galleri_admin
 import galleri_schema as schema
 import image_store
 import innstillinger
+import ui_theme
 import wizard_drive
 
-st.set_page_config(page_title="Galleri Uthuset", page_icon="🎨", layout="wide")
+st.set_page_config(page_title="Galleri Uthuset", page_icon="🖼️", layout="wide")
 
 LOCAL_WORKS_PATH = da.STREAMLIT_DIR / "verk_local.json"
 MENU_OPTIONS = ["Startside", "Kunstnere", "Galleri", "Kunstnerportal"]
@@ -144,16 +145,6 @@ def _work_by_artist(df: pd.DataFrame) -> dict[str, pd.DataFrame]:
 def _startside_rotasjon(work: pd.DataFrame) -> None:
     """Roterer utvalgte verk uten helsiders reload (kun denne fragmenten)."""
     rotate_seconds = 12
-    st.caption(
-        f"Automatisk rotasjon ca. hver {rotate_seconds}. sekund "
-        "(kun startside-visningen — Kunstnerportal lastes ikke på nytt)."
-    )
-    if st.button("🔄 Roter nå", key="startside_roter_naa"):
-        st.session_state["startside_rotate_nonce"] = (
-            int(st.session_state.get("startside_rotate_nonce", 0)) + 1
-        )
-        st.rerun(scope="fragment")
-
     nonce = int(st.session_state.get("startside_rotate_nonce", 0))
     time_bucket = (
         int(datetime.datetime.now(datetime.timezone.utc).timestamp() // rotate_seconds) + nonce
@@ -170,7 +161,7 @@ def _startside_rotasjon(work: pd.DataFrame) -> None:
         selected_rows.append(sampled)
 
     if not selected_rows:
-        st.info("Ingen verk er markert for startside ennå.")
+        st.caption("Ingen verk er markert for startside ennå.")
         return
 
     merged = pd.concat(selected_rows, ignore_index=True)
@@ -184,23 +175,20 @@ def _startside_rotasjon(work: pd.DataFrame) -> None:
 
 
 def render_startside(df: pd.DataFrame) -> None:
-    st.subheader("Felles startside")
-    st.caption("Utvalgte verk fra kunstnere. Inntil 2 bilder per kunstner roteres automatisk.")
-    cta1, cta2 = st.columns([2, 1])
-    with cta1:
-        st.info("For å registrere/importere nye verk: åpne **Kunstnerportal** (Galleri admin).")
-    with cta2:
-        st.button(
-            "Åpne Kunstnerportal",
-            type="primary",
-            use_container_width=True,
-            on_click=request_top_menu,
-            args=("Kunstnerportal",),
-            key="cta_open_kunstnerportal",
-        )
+    ui_theme.render_brand_hero(
+        lede="Et felles rom for verkene — rolige flater, tydelig merkevare, lite teknisk støy."
+    )
+    st.button(
+        "Gå til Kunstnerportal",
+        type="primary",
+        on_click=request_top_menu,
+        args=("Kunstnerportal",),
+        key="cta_open_kunstnerportal",
+    )
     work = schema.ensure_schema(df)
+    st.markdown('<div class="gu-section-label">Utvalgte verk</div>', unsafe_allow_html=True)
     if work.empty:
-        st.info("Ingen verk registrert ennå. Bruk Kunstnerportal → Galleri admin.")
+        st.caption("Ingen verk registrert ennå. Åpne Kunstnerportal for å legge inn det første.")
         return
     # Viktig: ingen <meta refresh> — den lastet hele appen på nytt hvert ~12. sekund.
     _startside_rotasjon(work)
@@ -257,31 +245,39 @@ def render_artist_workspace(
     backup_folder_id,
     *,
     sheets_ok: bool,
+    sheets_error: str | None = None,
 ) -> None:
     if not auth_gate.render_login_gate(st.secrets):
         st.stop()
     auth_gate.render_user_chip()
-    st.subheader("Kunstnerportal")
-    st.caption("Her registrerer og administrerer du verk (import, metadata, eget galleri).")
+    ui_theme.render_brand_hero(
+        lede="Registrer verk, se ditt galleri og lagre trygt — uten unødvendig teknisk støy."
+    )
+    st.markdown('<div class="gu-section-label">Kunstnerportal</div>', unsafe_allow_html=True)
     if not auth_gate.auth_required(st.secrets):
         auth_gate.render_auth_setup_banner(st.secrets)
     if not sheets_ok:
-        st.warning(
-            "Google Sheets er ikke koblet — verk lagres lokalt "
-            "(`.streamlit/verk_local.json` + bilder i `.streamlit/media/`). "
-            "Sett `[connections.gsheets]` i secrets for sky-persistens."
-        )
-    status = wizard_drive.render_connection_banner()
+        with st.expander("Lokal lagring er aktiv", expanded=False):
+            st.caption(
+                "Google Sheets er ikke koblet ennå. Verk lagres lokalt "
+                "(.streamlit/verk_local.json + bilder). Johnny kan legge inn "
+                "`[connections.gsheets]` i secrets for sky-persistens."
+            )
+            if sheets_error:
+                st.code(sheets_error)
+    status = da.connection_status(st.secrets)
+    with st.expander("Valgfri backup til egen Disk", expanded=False):
+        wizard_drive.render_connection_banner()
 
     df = hent_data(conn)
     tab_admin, tab_registrer, tab_galleri, tab_rapport, tab_backup, tab_innstillinger = st.tabs(
         [
-            "🛠️ Galleri admin",
-            "➕ Registrer Verk",
-            "🖼️ Mitt galleri",
-            "📊 Rapporter & Statistikk",
-            "☁️ Backup / Disk",
-            "⚙️ Innstillinger",
+            "Galleri admin",
+            "Registrer verk",
+            "Mitt galleri",
+            "Oversikt",
+            "Backup",
+            "Innstillinger",
         ]
     )
 
@@ -302,7 +298,7 @@ def render_artist_workspace(
                 "så bilder kan lagres under `.streamlit/media/`."
             )
         elif store.status.backend == "local":
-            st.caption("Bilder lagres lokalt under `.streamlit/media/` (midlertidig uten secrets).")
+            st.caption("Bilder lagres lokalt inntil sky-lager er klart.")
         else:
             st.caption("Bilder lagres i appens sky-lager. Egen Disk er valgfri backup.")
 
@@ -333,7 +329,7 @@ def render_artist_workspace(
                     st.warning("Fyll ut tittel og legg ved et bilde.")
                 else:
                     try:
-                        with st.spinner("Lagrer bilde og oppdaterer database…"):
+                        with st.spinner("Lagrer verk…"):
                             filnavn = (
                                 f"{tittel}_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}.png"
                             )
@@ -359,7 +355,7 @@ def render_artist_workspace(
                             oppdatert = schema.ensure_schema(pd.concat([df, ny_rad], ignore_index=True))
                             conn.update(data=oppdatert[schema.SCHEMA_COLUMNS])
                             hent_data.clear()
-                            where = "Sheets" if sheets_ok else "lokalt"
+                            where = "i skyen" if sheets_ok else "lokalt"
                             st.success(f"«{tittel}» er lagret ({where}).")
                     except Exception as err:
                         st.error(f"Kunne ikke lagre: {err}")
@@ -367,7 +363,7 @@ def render_artist_workspace(
     with tab_galleri:
         st.subheader("Mitt galleri")
         if df.empty:
-            st.info("Galleriet er tomt. Gå til «Galleri admin» for å legge inn det første maleriet!")
+            st.caption("Galleriet er tomt. Bruk Galleri admin for å legge inn det første verket.")
         else:
             cols = st.columns(3)
             for pos, (_, row) in enumerate(df.iterrows()):
@@ -428,6 +424,7 @@ def render_artist_workspace(
         )
 
 sheets_ok = True
+sheets_error: str | None = None
 drive_service = None  # bruker-OAuth (backup)
 drive_mode = "none"
 backup_folder_id = get_backup_folder_id()
@@ -438,12 +435,7 @@ try:
     conn = get_connection()
 except Exception as error:
     sheets_ok = False
-    st.error("Kunne ikke koble til Google Sheets. Sjekk Streamlit Secrets.")
-    st.caption(str(error))
-    st.info(
-        "Lokalt: kjør `python scripts/setup-streamlit-secrets.py`. "
-        "Sky: lim inn secrets fra `.streamlit/secrets-for-streamlit-cloud.toml` i Streamlit Cloud."
-    )
+    sheets_error = str(error)
 
 status = da.connection_status(st.secrets)
 drive_mode = status["mode"]
@@ -452,47 +444,24 @@ drive_mode = status["mode"]
 try:
     if status.get("mode") == "oauth" or status.get("token_present"):
         drive_service, drive_mode = obtain_user_drive()
-except Exception as error:
+except Exception:
     drive_service = None
     drive_mode = "none"
-    if status.get("oauth_client_ready"):
-        st.caption(f"Egen Disk (backup) er ikke klar: {error}")
 
 # Primærlager: app-eiet (SA Drive) — krever ikke Hannes OAuth
 store = image_store.ImageStore(st.secrets, backup_drive_service=drive_service)
 storage_status = store.status
 
-if storage_status.backend == "service_account_drive":
-    where = (
-        "Shared Drive"
-        if storage_status.using_shared_drive
-        else "Drive-mappe (uten Shared Drive — risiko for SA-kvote 403)"
-    )
-    st.caption(
-        f"Bildelager: {where} «{storage_status.folder_name or storage_status.folder_id}». "
-        + (
-            "Backup til egen Disk er aktiv."
-            if storage_status.backup_ready and drive_service
-            else "Egen Disk er valgfri backup (Backup / Disk)."
-        )
-    )
-elif storage_status.backend == "local":
-    st.warning(storage_status.message)
-    if storage_status.detail:
-        st.caption(storage_status.detail)
-else:
-    st.error(storage_status.message)
-    st.markdown(image_store.SA_QUOTA_GUIDANCE_NO)
-
-# Bakgrunn fra innstillinger (før tabs)
+# Bakgrunn fra innstillinger (før meny) + kunstnervennlig base-tema
 bg_settings = innstillinger.load_settings(st.secrets, conn if sheets_ok else None)
+has_custom_bg = innstillinger.resolve_background_url(bg_settings) is not None
+ui_theme.apply_base_theme_css(has_custom_background=has_custom_bg)
 innstillinger.apply_background_css(bg_settings)
 
 # Verk-data: Sheets når mulig, ellers lokal JSON så registrering fortsatt fungerer.
 works_conn = conn if sheets_ok and conn is not None else LocalWorksConnection()
 df = hent_data(works_conn)
 
-st.title("Galleri Uthuset")
 apply_pending_top_menu()
 if "top_menu" not in st.session_state:
     st.session_state["top_menu"] = "Startside"
@@ -502,6 +471,24 @@ menu = st.radio(
     horizontal=True,
     key="top_menu",
 )
+
+# Teknisk status: kollapset for kunstner; åpen bare ved lagring som ikke er klar
+if storage_status.backend not in {"service_account_drive", "local"} or (
+    storage_status.backend == "local" and menu == "Kunstnerportal"
+):
+    with st.expander("Teknisk status (lagring)", expanded=storage_status.backend not in {"service_account_drive", "local"}):
+        if storage_status.backend == "service_account_drive":
+            where = "Shared Drive" if storage_status.using_shared_drive else "Drive-mappe"
+            st.caption(
+                f"Bildelager: {where} «{storage_status.folder_name or storage_status.folder_id}»."
+            )
+        elif storage_status.backend == "local":
+            st.caption(storage_status.message)
+            if storage_status.detail:
+                st.caption(storage_status.detail)
+        else:
+            st.error(storage_status.message)
+            st.markdown(image_store.SA_QUOTA_GUIDANCE_NO)
 
 if menu == "Startside":
     render_startside(df)
@@ -513,6 +500,7 @@ elif menu == "Kunstnerportal":
         drive_service,
         backup_folder_id,
         sheets_ok=sheets_ok,
+        sheets_error=sheets_error,
     )
 elif menu == "Kunstnere":
     render_kunstnere(df)
