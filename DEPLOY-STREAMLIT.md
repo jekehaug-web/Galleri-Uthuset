@@ -118,17 +118,31 @@ streamlit run app.py
 ### Primærlager for bilder (uten Hannes Disk)
 
 Import trenger **ikke** OAuth til Hannes egen Disk. Primærlager er appens
-Drive-mappe via **samme service account** som Sheets (`[connections.gsheets]`):
+Drive via **samme service account** som Sheets (`[connections.gsheets]`).
+
+**Viktig:** Service accounts har **ingen lagringskvote på vanlig «Min disk»**.
+Opplasting dit gir typisk `HttpError 403: Service Accounts do not have storage quota`.
+Bruk **Shared Drive** (anbefalt) for varig app-lager:
 
 1. Aktiver **Google Drive API** i Google Cloud-prosjektet til service account.
-2. Ved første import oppretter appen mappen `Galleri Uthuset – App-lager` på SA-disk.
-3. (Anbefalt) lim inn mappe-ID i Cloud Secrets så den huskes på tvers av restarts:
+2. Opprett en **Shared Drive** (f.eks. «Galleri Uthuset App»).
+3. Legg til service account-e-posten som **Content manager** (eller Manager) på Shared Drive.
+4. (Valgfritt) opprett undermappe `Galleri Uthuset – App-lager` i Shared Drive.
+5. Sett i Cloud Secrets:
 
 ```toml
 [galleri]
+shared_drive_id = "SHARED_DRIVE_ID"
+# Valgfritt — mappe inne i Shared Drive (ellers oppretter appen mappen automatisk):
 app_storage_folder_id = "MAPPE_ID"
 app_storage_folder_name = "Galleri Uthuset – App-lager"
 ```
+
+Shared Drive-ID finner du i URL når du åpner Shared Drive
+(`https://drive.google.com/drive/folders/SHARED_DRIVE_ID`).
+
+Uten Shared Drive faller appen tilbake til **lokalt lager**
+(`.streamlit/media/` + `verk_local.json`) — greit lokalt, **ikke varig** på Streamlit Cloud.
 
 **Backup / Disk**-veiviseren forblir valgfri: kopierer nye opplastinger til Hannes egen Disk når OAuth er koblet.
 
@@ -139,7 +153,8 @@ app_storage_folder_name = "Galleri Uthuset – App-lager"
 | Error installing requirements | Sjekk at `requirements.txt` bruker PyPI-navnet `st-gsheets-connection` (ikke `streamlit-gsheets-connection`). Redeploy etter merge. |
 | Spreadsheet must be specified | Secrets mangler `spreadsheet = "https://..."` under `[connections.gsheets]` |
 | Permission denied (Sheets) | Del arket med service account-e-posten |
-| Import feiler / tomt etter lagring | Primærlager = SA-Drive, ikke OAuth. Aktiver Drive API; sjekk feilmeldingen øverst i appen |
+| Import feiler / tomt etter lagring | Primærlager = SA + **Shared Drive**. Aktiver Drive API; sett `galleri.shared_drive_id`; sjekk feilmeldingen øverst i appen |
+| HttpError 403 storage quota (SA) | SA har ikke kvote på Min disk. Opprett Shared Drive, gi SA tilgang, sett `shared_drive_id` i Secrets. Evt. lokal fallback midlertidig |
 | Ingen login-skjerm | Secrets mangler `[galleri.auth]` / `[auth]` — appen viser oppsettsbanner. Legg til passord eller Google-OIDC |
 | Drive OAuth feiler | Sjekk at redirect URI matcher Cloud/lokal URL; at Hanne er testbruker på samtykkeskjermen |
 | Mangler refresh_token | Logg inn på nytt med `prompt=consent`, eller kjør `scripts/drive_oauth_connect.py` |

@@ -221,21 +221,37 @@ def render_add_section(
     st.markdown("### Legg til verk")
     if store is None or not store.ready:
         st.error(
-            "Bildelager er ikke klart. Import krever app-lager via service account "
-            "(`[connections.gsheets]` i Streamlit Secrets) — ikke Hannes egen Disk. "
-            "Egen Disk er valgfri backup under **Backup / Disk**."
+            "Bildelager er ikke klart. Sett opp Shared Drive for service account "
+            "(`galleri.shared_drive_id` + `[connections.gsheets]`), "
+            "eller kjør lokalt. Hannes egen Disk er valgfri backup under **Backup / Disk**."
         )
         if store is not None and store.status.message:
-            st.caption(store.status.message)
+            st.markdown(store.status.message)
+        else:
+            st.markdown(image_store.SA_QUOTA_GUIDANCE_NO)
         return
 
     if store.status.backend == "service_account_drive":
-        st.caption(
-            "Bilder lagres i appens sky-mappe. "
-            "Hannes egen Disk er valgfri backup (Backup / Disk)."
-        )
+        if store.status.using_shared_drive:
+            st.caption(
+                "Bilder lagres i Shared Drive (service account). "
+                "Hannes egen Disk er valgfri backup (Backup / Disk)."
+            )
+        else:
+            st.warning(
+                "Shared Drive er ikke satt (`galleri.shared_drive_id`). "
+                "Service account har ikke kvote på vanlig Min disk — "
+                "opplasting kan feile med HTTP 403. Johnny bør sette Shared Drive i Secrets."
+            )
+            with st.expander("Slik fikser Johnny lagring (Shared Drive / OAuth)", expanded=False):
+                st.markdown(image_store.SA_QUOTA_GUIDANCE_NO)
     else:
         st.warning(store.status.message)
+        if store.status.detail and image_store.is_sa_storage_quota_error(
+            Exception(store.status.detail)
+        ):
+            with st.expander("Slik fikser Johnny lagring (Shared Drive / OAuth)", expanded=True):
+                st.markdown(image_store.SA_QUOTA_GUIDANCE_NO)
 
     render_camera_access_help()
 
@@ -341,6 +357,8 @@ def render_add_section(
                 st.rerun()
         except Exception as err:
             st.error(f"Kunne ikke lagre: {err}")
+            if image_store.is_sa_storage_quota_error(err):
+                st.markdown(image_store.SA_QUOTA_GUIDANCE_NO)
 
 
 def _file_stem(filename: str) -> str:

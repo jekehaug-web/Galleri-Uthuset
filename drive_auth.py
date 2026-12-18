@@ -217,21 +217,42 @@ def list_drive_folders(drive_service, page_size: int = 50) -> list[dict[str, str
     return result.get("files", [])
 
 
-def create_archive_folder(drive_service, name: str = DEFAULT_ARCHIVE_NAME) -> dict[str, str]:
-    meta = {"name": name, "mimeType": FOLDER_MIME}
+def create_archive_folder(
+    drive_service,
+    name: str = DEFAULT_ARCHIVE_NAME,
+    *,
+    parent_id: str | None = None,
+    supports_all_drives: bool = True,
+) -> dict[str, str]:
+    meta: dict[str, Any] = {"name": name, "mimeType": FOLDER_MIME}
+    if parent_id:
+        meta["parents"] = [parent_id]
     created = (
         drive_service.files()
-        .create(body=meta, fields="id,name")
+        .create(
+            body=meta,
+            fields="id,name",
+            supportsAllDrives=supports_all_drives,
+        )
         .execute()
     )
     return {"id": created["id"], "name": created["name"]}
 
 
-def get_folder_meta(drive_service, folder_id: str) -> dict[str, str] | None:
+def get_folder_meta(
+    drive_service,
+    folder_id: str,
+    *,
+    supports_all_drives: bool = True,
+) -> dict[str, str] | None:
     try:
         meta = (
             drive_service.files()
-            .get(fileId=folder_id, fields="id,name,mimeType")
+            .get(
+                fileId=folder_id,
+                fields="id,name,mimeType",
+                supportsAllDrives=supports_all_drives,
+            )
             .execute()
         )
         if meta.get("mimeType") != FOLDER_MIME:
