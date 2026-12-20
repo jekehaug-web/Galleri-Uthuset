@@ -1,0 +1,150 @@
+"""Kunstnervennlig tema for Galleri Uthuset (Streamlit)."""
+
+from __future__ import annotations
+
+import streamlit as st
+
+
+def apply_base_theme_css(*, has_custom_background: bool = False) -> None:
+    """Typografi, atmosfære og roligere Streamlit-chrome."""
+    # Bakgrunn: subtil oliven/blekk-gradient når ingen bildebakgrunn er satt.
+    # Unngår flat single-color, purple-klisjé og cream/terracotta-klisjé.
+    atmosphere = ""
+    if not has_custom_background:
+        atmosphere = """
+[data-testid="stAppViewContainer"] {
+  background:
+    radial-gradient(1200px 600px at 12% -10%, rgba(184, 140, 74, 0.18), transparent 55%),
+    radial-gradient(900px 500px at 95% 15%, rgba(47, 111, 94, 0.22), transparent 50%),
+    linear-gradient(165deg, #141816 0%, #1c2420 48%, #121614 100%);
+  background-attachment: fixed;
+}
+"""
+
+    st.markdown(
+        f"""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&display=swap');
+
+html, body, [class*="css"]  {{
+  font-family: "Source Serif 4", Georgia, "Times New Roman", serif !important;
+}}
+
+h1, h2, h3, .gu-brand, [data-testid="stMarkdownContainer"] h1 {{
+  font-family: Fraunces, Georgia, serif !important;
+  letter-spacing: -0.02em;
+  font-weight: 700 !important;
+}}
+
+{atmosphere}
+
+[data-testid="stHeader"] {{
+  background: rgba(20, 24, 22, 0.55);
+  backdrop-filter: blur(8px);
+}}
+
+section.main > div {{
+  padding-top: 0.6rem;
+}}
+
+.gu-brand {{
+  font-size: clamp(2.4rem, 6vw, 3.6rem);
+  line-height: 1.05;
+  margin: 0.2rem 0 0.35rem 0;
+  color: #f3efe6;
+}}
+
+.gu-brand-mark {{
+  display: inline-block;
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 999px;
+  background: #c4a35a;
+  margin-right: 0.55rem;
+  vertical-align: middle;
+  transform: translateY(-0.18em);
+  animation: gu-pulse-soft 3.2s ease-in-out infinite;
+}}
+
+.gu-lede {{
+  font-size: 1.12rem;
+  color: rgba(243, 239, 230, 0.82);
+  max-width: 36rem;
+  margin: 0 0 1.1rem 0;
+}}
+
+.gu-hero {{
+  padding: 1.1rem 0 0.4rem 0;
+  margin-bottom: 0.6rem;
+  border-bottom: 1px solid rgba(243, 239, 230, 0.12);
+  animation: gu-fade-up 0.7s ease-out both;
+}}
+
+@keyframes gu-fade-up {{
+  from {{ opacity: 0; transform: translateY(10px); }}
+  to {{ opacity: 1; transform: translateY(0); }}
+}}
+
+@keyframes gu-pulse-soft {{
+  0%, 100% {{ opacity: 0.75; transform: translateY(-0.18em) scale(1); }}
+  50% {{ opacity: 1; transform: translateY(-0.18em) scale(1.08); }}
+}}
+
+.gu-section-label {{
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  font-size: 0.72rem;
+  color: rgba(196, 163, 90, 0.95);
+  font-family: Fraunces, Georgia, serif !important;
+  margin-bottom: 0.35rem;
+}}
+
+div[data-testid="stRadio"] > label {{
+  display: none;
+}}
+
+div[data-testid="stRadio"] div[role="radiogroup"] {{
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}}
+
+div[data-testid="stRadio"] label[data-baseweb="radio"] {{
+  background: rgba(37, 43, 39, 0.72);
+  border: 1px solid rgba(243, 239, 230, 0.12);
+  border-radius: 999px;
+  padding: 0.35rem 0.9rem;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}}
+
+div[data-testid="stExpander"] {{
+  background: rgba(37, 43, 39, 0.55);
+  border: 1px solid rgba(243, 239, 230, 0.1);
+  border-radius: 12px;
+}}
+
+@media (max-width: 640px) {{
+  .gu-brand {{
+    font-size: 2.15rem;
+  }}
+  .gu-lede {{
+    font-size: 1.02rem;
+  }}
+}}
+</style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_brand_hero(*, lede: str, show_mark: bool = True) -> None:
+    mark = '<span class="gu-brand-mark"></span>' if show_mark else ""
+    st.markdown(
+        f"""
+<div class="gu-hero">
+  <div class="gu-section-label">Galleri</div>
+  <div class="gu-brand">{mark}Galleri Uthuset</div>
+  <p class="gu-lede">{lede}</p>
+</div>
+        """,
+        unsafe_allow_html=True,
+    )
