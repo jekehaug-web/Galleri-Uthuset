@@ -8,6 +8,7 @@ from typing import Any, Callable
 import pandas as pd
 import streamlit as st
 
+import arkiv_visning
 import galleri_schema as schema
 import image_store
 
@@ -77,10 +78,11 @@ def _status_widgets(
     default_buyer: str = "",
 ) -> tuple[str, str]:
     status = st.selectbox(
-        "Status",
+        "Salgsstatus",
         options=schema.STATUS_OPTIONS,
         index=schema.status_index(default_status),
         key=f"{key_prefix}_status",
+        help="Om verket er til salgs, solgt, gitt bort eller kastet.",
     )
     buyer = ""
     if status == schema.STATUS_SOLGT:
@@ -124,6 +126,7 @@ def _metadata_form_fields(
     key_prefix: str,
     *,
     defaults: dict[str, Any] | None = None,
+    known_series: list[str] | None = None,
 ) -> dict[str, Any]:
     d = defaults or {}
     tittel = st.text_input(
@@ -167,6 +170,30 @@ def _metadata_form_fields(
             value=pris_default,
             key=f"{key_prefix}_pris",
         )
+    st.markdown("#### Serie, stikkord og arbeidsgang")
+    serie = st.text_input(
+        "Serie / prosjekt",
+        value=schema.normalize_serie(d.get("Serie")),
+        key=f"{key_prefix}_serie",
+        placeholder="F.eks. Vinterlys",
+        help="Verk i samme serie vises sammen i galleriet.",
+    ).strip()
+    if known_series:
+        st.caption("Serier du allerede bruker: " + ", ".join(known_series))
+    tagger = st.text_input(
+        "Egne stikkord",
+        value=schema.format_tags(d.get("Tagger")),
+        key=f"{key_prefix}_tagger",
+        placeholder="F.eks. kyst, kveld, stillhet",
+        help="Skriv dine egne ord, skilt med komma. Faste kategorier trengs ikke.",
+    )
+    arbeidsstatus = st.selectbox(
+        "Hvor er verket i arbeidet?",
+        options=schema.ARBEIDSSTATUS_OPTIONS,
+        index=schema.arbeidsstatus_index(d.get("Arbeidsstatus")),
+        key=f"{key_prefix}_arbeid",
+        help="Ny, under arbeid, ferdig eller arkivert — uavhengig av salgsstatus.",
+    )
     status, kjoper = _status_widgets(
         key_prefix,
         default_status=str(d.get("Status") or schema.STATUS_I_GALLERIET_TIL_SALGS),
@@ -208,6 +235,9 @@ def _metadata_form_fields(
         "Vis_Paa_Startside": "ja" if vis_start else "nei",
         "Vis_Paa_Kunstnerside": "ja" if vis_kunstner else "nei",
         "Vis_I_Nettbutikk": "ja" if vis_butikk else "nei",
+        "Serie": schema.normalize_serie(serie),
+        "Tagger": schema.format_tags(tagger),
+        "Arbeidsstatus": schema.normalize_arbeidsstatus(arbeidsstatus),
     }
 
 
@@ -300,7 +330,10 @@ def render_add_section(
             "hvert bilde får egen rad (tittel får filnavn hvis du lar tittel stå tom)."
         )
 
-    fields = _metadata_form_fields("admin_new")
+    fields = _metadata_form_fields(
+        "admin_new",
+        known_series=schema.unique_series(df),
+    )
 
     can_save = bool(uploaded_files) or camera_file is not None
     if st.button("Lagre verk", type="primary", disabled=not can_save, key="admin_save_new"):
@@ -346,6 +379,12 @@ def render_add_section(
                     row["Tittel"] = base_title
                     row["Dato_Opprettet"] = today
                     row["Bilde_ID"] = bilde_id
+                    row["Historikk"] = schema.seed_history_from_status(
+                        status=fields["Status"],
+                        buyer=fields.get("Kjøper") or "",
+                        price=fields.get("Pris") or "",
+                        dato=today,
+                    )
                     rows.append(row)
 
                 updated = pd.concat([df, pd.DataFrame(rows)], ignore_index=True)
@@ -358,9 +397,11 @@ def render_add_section(
                     else "lokalt lager + Sheets"
                 )
                 if len(rows) == 1:
-                    st.success(f"«{rows[0]['Tittel']}» er lagret ({where}).")
+                    st.session_state["galleri_flash"] = (
+                        f"«{rows[0]['Tittel']}» er lagret ({where})."
+                    )
                 else:
-                    st.success(f"{len(rows)} verk er lagret ({where}).")
+                    st.session_state["galleri_flash"] = f"{len(rows)} verk er lagret ({where})."
                 st.rerun()
         except Exception as err:
             st.error(f"Kunne ikke lagre: {err}")
@@ -390,8 +431,9 @@ def render_edit_section(
     labels = []
     for pos, (_, row) in enumerate(work.iterrows()):
         tittel = row.get("Tittel") or "Uten tittel"
-        status = row.get("Status") or ""
-        labels.append(f"{tittel} — {status} (#{pos})")
+        arbeid = schema.normalize_arbeidsstatus(row.get("Arbeidsstatus"))
+        serie = schema.serie_label(row.get("Serie"))
+        labels.append(f"{tittel} — {serie} · {arbeid} (#{pos})")
 
     pick = st.selectbox(
         "Velg verk",
@@ -413,13 +455,17 @@ def render_edit_section(
     # Unik key-prefix per verk, så feltene lastes på nytt ved bytte.
     row_key = str(row.get("Bilde_ID") or work.index[pick])
     defaults = {col: row.get(col) for col in schema.SCHEMA_COLUMNS}
-    fields = _metadata_form_fields(f"admin_edit_{row_key}", defaults=defaults)
+    fields = _metadata_form_fields(
+        f"admin_edit_{row_key}",
+        defaults=defaults,
+        known_series=schema.unique_series(work),
+    )
 
     col_save, col_hint = st.columns([1, 2])
     with col_save:
         save = st.button("Lagre endringer", type="primary", key="admin_save_edit")
     with col_hint:
-        st.caption("Bildfilen endres ikke — kun metadata i Sheets.")
+        st.caption("Bildefilen endres ikke — kun opplysninger om verket.")
 
     if save:
         if not fields["Tittel"]:
@@ -430,14 +476,56 @@ def render_edit_section(
             idx = updated.index[pick]
             for key, value in fields.items():
                 updated.at[idx, key] = value
-            # Behold Dato_Opprettet og Bilde_ID
+            # Behold Dato_Opprettet, Bilde_ID og eksisterende historikk.
+            old_status = schema.normalize_status(row.get("Status"))
+            new_status = schema.normalize_status(fields["Status"])
+            if new_status != old_status and new_status in {
+                schema.STATUS_SOLGT,
+                schema.STATUS_GITT_BORT,
+                schema.STATUS_KASTET,
+            }:
+                today = dt.date.today().strftime("%Y-%m-%d")
+                try:
+                    if new_status == schema.STATUS_SOLGT and fields.get("Kjøper"):
+                        event = schema.history_event(
+                            schema.HIST_SOLGT,
+                            dato=today,
+                            hvem=fields.get("Kjøper"),
+                            pris=fields.get("Pris"),
+                        )
+                    elif new_status == schema.STATUS_GITT_BORT:
+                        event = schema.history_event(
+                            schema.HIST_GAVE,
+                            dato=today,
+                            hvem=fields.get("Kjøper") or "",
+                        )
+                    elif new_status == schema.STATUS_KASTET:
+                        event = schema.history_event(schema.HIST_KASTET, dato=today)
+                    else:
+                        event = None
+                    if event is not None:
+                        updated.at[idx, "Historikk"] = schema.append_history(
+                            row.get("Historikk"), event
+                        )
+                except ValueError:
+                    pass
             updated = schema.ensure_schema(updated)
             conn.update(data=updated[schema.SCHEMA_COLUMNS])
             clear_cache()
-            st.success(f"Metadata for «{fields['Tittel']}» er oppdatert.")
+            st.session_state["galleri_flash"] = (
+                f"Opplysningene for «{fields['Tittel']}» er oppdatert."
+            )
             st.rerun()
         except Exception as err:
             st.error(f"Kunne ikke oppdatere: {err}")
+
+    st.divider()
+    arkiv_visning.render_history_editor(
+        conn=conn,
+        work=work,
+        pick=pick,
+        clear_cache=clear_cache,
+    )
 
 
 def render_galleri_admin_tab(
@@ -448,6 +536,9 @@ def render_galleri_admin_tab(
     clear_cache: Callable[[], None],
 ) -> None:
     st.subheader("Galleri admin")
+    flash = st.session_state.pop("galleri_flash", None)
+    if flash:
+        st.success(flash)
     st.write(
         "Her legger du inn nye verk (filvalg eller kamera) og redigerer metadata "
         "på bilder som allerede er importert."

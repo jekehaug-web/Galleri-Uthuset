@@ -99,6 +99,71 @@ section.main > div {{
   margin-bottom: 0.35rem;
 }}
 
+.gu-series-title {{
+  font-family: Fraunces, Georgia, serif !important;
+  font-size: 1.35rem;
+  color: #f3efe6;
+  margin: 1.15rem 0 0.55rem 0;
+  padding-bottom: 0.3rem;
+  border-bottom: 1px solid rgba(196, 163, 90, 0.35);
+}}
+
+.gu-series-count {{
+  margin-left: 0.55rem;
+  font-size: 0.82rem;
+  color: rgba(243, 239, 230, 0.62);
+  font-family: "Source Serif 4", Georgia, serif !important;
+}}
+
+.gu-work-meta {{
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0.35rem 0 0.15rem 0;
+}}
+
+.gu-work-status,
+.gu-series-pill {{
+  display: inline-block;
+  border-radius: 999px;
+  padding: 0.12rem 0.6rem;
+  font-size: 0.78rem;
+  letter-spacing: 0.02em;
+}}
+
+.gu-work-status {{
+  background: rgba(47, 111, 94, 0.35);
+  border: 1px solid rgba(143, 188, 168, 0.45);
+  color: #e7f2ec;
+}}
+
+.gu-series-pill {{
+  background: rgba(196, 163, 90, 0.16);
+  border: 1px solid rgba(196, 163, 90, 0.4);
+  color: #f3efe6;
+}}
+
+.gu-chip-row {{
+  margin: 0.2rem 0 0.35rem 0;
+}}
+
+.gu-chip {{
+  display: inline-block;
+  margin: 0.1rem 0.28rem 0.1rem 0;
+  padding: 0.1rem 0.55rem;
+  border-radius: 999px;
+  background: rgba(243, 239, 230, 0.08);
+  border: 1px solid rgba(243, 239, 230, 0.16);
+  color: rgba(243, 239, 230, 0.9);
+  font-size: 0.8rem;
+}}
+
+.gu-history-item {{
+  padding: 0.4rem 0;
+  border-bottom: 1px solid rgba(243, 239, 230, 0.1);
+  color: rgba(243, 239, 230, 0.9);
+}}
+
 div[data-testid="stRadio"] > label {{
   display: none;
 }}
