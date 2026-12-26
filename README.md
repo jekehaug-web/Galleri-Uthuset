@@ -2,7 +2,7 @@
 
 Streamlit-app for verk, salg og statistikk — Google Sheets for metadata, app-eiet Drive (service account) for bilder.
 
-**Steg 1 (bildearkiv):** Hanne-first. Pålogging (passord og/eller Google) → **eget galleri** først. **Import krever ikke** Hannes egen Disk: bilder lagres i appens sky-mappe via service account (samme som Sheets). Egen Disk under **Backup / Disk** er valgfri backup (OAuth). Primær admin-flate: **Galleri admin** (import via fil/kamera + rediger metadata). Bakgrunn settes under **Innstillinger** (arkiv / Lorem Picsum / opplasting).
+**Steg 1 (bildearkiv):** Hanne-first. Pålogging (passord og/eller Google) → **eget galleri** først. **Import krever ikke** Hannes egen Disk: bilder lagres i appens sky-mappe via service account (samme som Sheets). Egen Disk under **Backup / Disk** er valgfri backup (OAuth). Primær admin-flate: **Galleri admin** (import via fil/kamera + rediger metadata). Verk kan samles i **serier**, merkes med **egne stikkord** og **arbeidsstatus** (Ny, Under arbeid, Ferdig, Arkivert), og få **historikk** for solgt, gave og kastet. Bakgrunn settes under **Innstillinger** (arkiv / Lorem Picsum / opplasting). Uten Sheets-secrets lagres verk lokalt i `.streamlit/verk_local.json`.
 
 ## Mobil
 

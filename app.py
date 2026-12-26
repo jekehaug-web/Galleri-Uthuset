@@ -5,6 +5,7 @@ import pandas as pd
 import streamlit as st
 from streamlit_gsheets import GSheetsConnection
 
+import arkiv_visning
 import auth_gate
 import drive_auth as da
 import galleri_admin
@@ -308,9 +309,27 @@ def render_artist_workspace(
                 tittel = st.text_input("Tittel på verket")
                 kunstner = st.text_input("Kunstner")
                 pris = st.number_input("Pris (NOK)", min_value=0, step=100)
-                status_verk = st.selectbox("Status", schema.STATUS_OPTIONS)
+                status_verk = st.selectbox("Salgsstatus", schema.STATUS_OPTIONS)
+                arbeidsstatus = st.selectbox(
+                    "Hvor er verket i arbeidet?",
+                    schema.ARBEIDSSTATUS_OPTIONS,
+                    help="Ny, under arbeid, ferdig eller arkivert — uavhengig av salg.",
+                )
             with col2:
                 dato_opprettet = st.date_input("Dato opprettet", datetime.date.today())
+                serie = st.text_input(
+                    "Serie / prosjekt",
+                    placeholder="F.eks. Vinterlys",
+                    help="Verk i samme serie vises sammen i galleriet.",
+                )
+                kjente = schema.unique_series(df)
+                if kjente:
+                    st.caption("Serier du allerede bruker: " + ", ".join(kjente))
+                tagger = st.text_input(
+                    "Egne stikkord",
+                    placeholder="F.eks. kyst, kveld, stillhet",
+                    help="Skriv dine egne ord, skilt med komma.",
+                )
                 st.write("Legg til bilde:")
                 bilde_kamera = st.camera_input("Bruk kamera")
                 bilde_fil = st.file_uploader("Eller velg fil", type=["png", "jpg", "jpeg"])
@@ -349,6 +368,15 @@ def render_artist_workspace(
                                     "Kjøper": kjøper,
                                     "Bilde_ID": bilde_id,
                                     "Notater": notater,
+                                    "Serie": schema.normalize_serie(serie),
+                                    "Tagger": schema.format_tags(tagger),
+                                    "Arbeidsstatus": schema.normalize_arbeidsstatus(arbeidsstatus),
+                                    "Historikk": schema.seed_history_from_status(
+                                        status=status_verk,
+                                        buyer=kjøper,
+                                        price=pris,
+                                        dato=dato_opprettet.strftime("%Y-%m-%d"),
+                                    ),
                                 }
                             )
                             ny_rad = pd.DataFrame([ny])
@@ -361,30 +389,7 @@ def render_artist_workspace(
                         st.error(f"Kunne ikke lagre: {err}")
 
     with tab_galleri:
-        st.subheader("Mitt galleri")
-        if df.empty:
-            st.caption("Galleriet er tomt. Bruk Galleri admin for å legge inn det første verket.")
-        else:
-            cols = st.columns(3)
-            for pos, (_, row) in enumerate(df.iterrows()):
-                with cols[pos % 3]:
-                    caption = f"{row['Tittel']} - {row['Pris']},-"
-                    show_gallery_image(row.get("Bilde_ID"), caption)
-                    with st.expander("Se detaljer"):
-                        st.write(f"**Kunstner:** {row.get('Kunstner') or 'Ukjent'}")
-                        st.write(f"**Status:** {row['Status']}")
-                        if row.get("Type"):
-                            st.write(f"**Type:** {row['Type']}")
-                        if row.get("Størrelse"):
-                            st.write(f"**Størrelse:** {row['Størrelse']}")
-                        if row.get("Ferdig_Dato"):
-                            st.write(f"**Ferdig dato:** {row['Ferdig_Dato']}")
-                        if row["Status"] == schema.STATUS_SOLGT:
-                            st.write(f"**Kjøper:** {row['Kjøper']}")
-                        elif row["Status"] == schema.STATUS_GITT_BORT and row.get("Kjøper"):
-                            st.write(f"**Mottaker:** {row['Kjøper']}")
-                        st.write(f"**Notater:** {row['Notater']}")
-                    st.divider()
+        arkiv_visning.render_mitt_galleri(df)
 
     with tab_rapport:
         st.header("Oversikt")
@@ -436,6 +441,16 @@ try:
 except Exception as error:
     sheets_ok = False
     sheets_error = str(error)
+
+# Uten service account kan et offentlig ark leses, men ikke skrives.
+# Da skal registrering falle tilbake til lokal JSON, ikke stoppe.
+if sheets_ok and not image_store.service_account_configured(st.secrets):
+    sheets_ok = False
+    sheets_error = (
+        "Google Sheets mangler service account. "
+        "Verk lagres lokalt i .streamlit/verk_local.json."
+    )
+    conn = None
 
 status = da.connection_status(st.secrets)
 drive_mode = status["mode"]
