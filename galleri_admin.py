@@ -127,6 +127,8 @@ def _metadata_form_fields(
     *,
     defaults: dict[str, Any] | None = None,
     known_series: list[str] | None = None,
+    default_kunstner: str = "",
+    lock_kunstner: bool = False,
 ) -> dict[str, Any]:
     d = defaults or {}
     tittel = st.text_input(
@@ -134,12 +136,16 @@ def _metadata_form_fields(
         value=str(d.get("Tittel") or ""),
         key=f"{key_prefix}_tittel",
     ).strip()
+    kunstner_default = str(d.get("Kunstner") or default_kunstner or "")
     kunstner = st.text_input(
         "Kunstner",
-        value=str(d.get("Kunstner") or ""),
+        value=kunstner_default,
         key=f"{key_prefix}_kunstner",
         placeholder="Navn på kunstner",
+        disabled=lock_kunstner,
     ).strip()
+    if lock_kunstner and not kunstner:
+        kunstner = kunstner_default.strip()
     col_a, col_b = st.columns(2)
     with col_a:
         ferdig = st.date_input(
@@ -247,6 +253,7 @@ def render_add_section(
     df: pd.DataFrame,
     store: image_store.ImageStore | None,
     clear_cache: Callable[[], None],
+    default_kunstner: str = "",
 ) -> None:
     st.markdown("### Legg til verk")
     if store is None or not store.ready:
@@ -333,6 +340,8 @@ def render_add_section(
     fields = _metadata_form_fields(
         "admin_new",
         known_series=schema.unique_series(df),
+        default_kunstner=default_kunstner,
+        lock_kunstner=bool(default_kunstner),
     )
 
     can_save = bool(uploaded_files) or camera_file is not None
@@ -379,6 +388,8 @@ def render_add_section(
                     row["Tittel"] = base_title
                     row["Dato_Opprettet"] = today
                     row["Bilde_ID"] = bilde_id
+                    if default_kunstner and not str(row.get("Kunstner") or "").strip():
+                        row["Kunstner"] = default_kunstner
                     row["Historikk"] = schema.seed_history_from_status(
                         status=fields["Status"],
                         buyer=fields.get("Kjøper") or "",
@@ -421,6 +432,7 @@ def render_edit_section(
     conn,
     df: pd.DataFrame,
     clear_cache: Callable[[], None],
+    default_kunstner: str = "",
 ) -> None:
     st.markdown("### Rediger metadata")
     if df.empty:
@@ -459,6 +471,8 @@ def render_edit_section(
         f"admin_edit_{row_key}",
         defaults=defaults,
         known_series=schema.unique_series(work),
+        default_kunstner=default_kunstner,
+        lock_kunstner=bool(default_kunstner),
     )
 
     col_save, col_hint = st.columns([1, 2])
@@ -534,6 +548,7 @@ def render_galleri_admin_tab(
     df: pd.DataFrame,
     store: image_store.ImageStore | None,
     clear_cache: Callable[[], None],
+    default_kunstner: str = "",
 ) -> None:
     st.subheader("Galleri admin")
     flash = st.session_state.pop("galleri_flash", None)
@@ -553,7 +568,13 @@ def render_galleri_admin_tab(
             df=work,
             store=store,
             clear_cache=clear_cache,
+            default_kunstner=default_kunstner,
         )
 
     with sub_edit:
-        render_edit_section(conn=conn, df=work, clear_cache=clear_cache)
+        render_edit_section(
+            conn=conn,
+            df=work,
+            clear_cache=clear_cache,
+            default_kunstner=default_kunstner,
+        )

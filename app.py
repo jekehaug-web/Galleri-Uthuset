@@ -12,6 +12,7 @@ import galleri_admin
 import galleri_schema as schema
 import image_store
 import innstillinger
+import kunstner_arkiv
 import ui_theme
 import wizard_drive
 
@@ -109,7 +110,7 @@ def obtain_user_drive():
 
 
 @st.cache_data(ttl=30)
-def hent_data(_conn):
+def hent_data(_conn, cache_scope: str = "alle"):
     try:
         raw = _conn.read(ttl=0)
     except Exception:
@@ -257,6 +258,19 @@ def render_artist_workspace(
     st.markdown('<div class="gu-section-label">Kunstnerportal</div>', unsafe_allow_html=True)
     if not auth_gate.auth_required(st.secrets):
         auth_gate.render_auth_setup_banner(st.secrets)
+
+    sheets_conn = conn if sheets_ok else None
+    all_works = hent_data(conn, "alle")
+    artist = kunstner_arkiv.render_post_login_artist_gate(
+        sheets_conn=sheets_conn,
+        works_df=all_works,
+    )
+    if artist is None:
+        st.stop()
+    kunstner_arkiv.render_artist_chip(artist)
+    conn = kunstner_arkiv.ArtistScopedConnection(conn, artist)
+    artist_name = str(artist.get("navn") or "").strip()
+
     if not sheets_ok:
         with st.expander("Lokal lagring er aktiv", expanded=False):
             st.caption(
@@ -270,7 +284,7 @@ def render_artist_workspace(
     with st.expander("Valgfri backup til egen Disk", expanded=False):
         wizard_drive.render_connection_banner()
 
-    df = hent_data(conn)
+    df = hent_data(conn, f"kunstner:{artist.get('id') or ''}")
     tab_admin, tab_registrer, tab_galleri, tab_rapport, tab_backup, tab_innstillinger = st.tabs(
         [
             "Galleri admin",
@@ -288,6 +302,7 @@ def render_artist_workspace(
             df=df,
             store=store,
             clear_cache=hent_data.clear,
+            default_kunstner=artist_name,
         )
 
     with tab_registrer:
@@ -307,7 +322,7 @@ def render_artist_workspace(
             col1, col2 = st.columns(2)
             with col1:
                 tittel = st.text_input("Tittel på verket")
-                kunstner = st.text_input("Kunstner")
+                kunstner = st.text_input("Kunstner", value=artist_name)
                 pris = st.number_input("Pris (NOK)", min_value=0, step=100)
                 status_verk = st.selectbox("Salgsstatus", schema.STATUS_OPTIONS)
                 arbeidsstatus = st.selectbox(
@@ -359,7 +374,8 @@ def render_artist_workspace(
                                     "Dato_Opprettet": dato_opprettet.strftime("%Y-%m-%d"),
                                     "Ferdig_Dato": dato_opprettet.strftime("%Y-%m-%d"),
                                     "Tittel": tittel,
-                                    "Kunstner": kunstner,
+                                    "Kunstner": kunstner or artist_name,
+                                    "Kunstner_ID": artist.get("id") or "",
                                     "Pris": pris,
                                     "Status": schema.normalize_status(status_verk),
                                     "Vis_Paa_Startside": "ja" if vis_start else "nei",
@@ -428,6 +444,7 @@ def render_artist_workspace(
             folder_id=backup_folder_id or (storage_status.folder_id or ""),
         )
 
+
 sheets_ok = True
 sheets_error: str | None = None
 drive_service = None  # bruker-OAuth (backup)
@@ -475,7 +492,7 @@ innstillinger.apply_background_css(bg_settings)
 
 # Verk-data: Sheets når mulig, ellers lokal JSON så registrering fortsatt fungerer.
 works_conn = conn if sheets_ok and conn is not None else LocalWorksConnection()
-df = hent_data(works_conn)
+df = hent_data(works_conn, "alle")
 
 apply_pending_top_menu()
 if "top_menu" not in st.session_state:

@@ -164,6 +164,19 @@ section.main > div {{
   color: rgba(243, 239, 230, 0.9);
 }}
 
+.gu-register-card {{
+  background: rgba(37, 43, 39, 0.62);
+  border: 1px solid rgba(196, 163, 90, 0.28);
+  border-radius: 16px;
+  padding: 1rem 1.1rem 0.4rem 1.1rem;
+  margin: 0.4rem 0 1rem 0;
+}}
+
+.gu-register-card p {{
+  color: rgba(243, 239, 230, 0.86);
+  margin: 0 0 0.7rem 0;
+}}
+
 div[data-testid="stRadio"] > label {{
   display: none;
 }}
