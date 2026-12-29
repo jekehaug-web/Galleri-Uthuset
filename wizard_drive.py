@@ -5,6 +5,7 @@ from __future__ import annotations
 import streamlit as st
 
 import drive_auth as da
+import image_store
 
 DRIVE_CALLBACK_RESULT_KEY = "drive_oauth_callback_result"
 
@@ -102,7 +103,7 @@ def handle_oauth_callback_early() -> None:
     st.session_state[DRIVE_CALLBACK_RESULT_KEY] = result
     st.session_state["show_wizard"] = True
     st.session_state["wizard_step"] = 5 if result.get("ok") else 4
-    st.session_state["drive_open_backup_tab"] = True
+    st.session_state["drive_open_disk_tab"] = True
     st.session_state["pending_top_menu"] = "Kunstnerportal"
     try:
         st.query_params.clear()
@@ -120,7 +121,7 @@ def render_drive_callback_banner() -> None:
         who = f" ({email})" if email else ""
         st.success(
             f"Google Disk er koblet{who}. "
-            "Åpne Backup i Kunstnerportalen for å velge mappe om det trengs."
+            "Åpne fanen **Disk** i Kunstnerportalen for å velge mappe om det trengs."
         )
     elif result.get("error"):
         st.error(result["error"])
@@ -149,22 +150,20 @@ def render_connection_banner() -> dict:
     cols = st.columns([2, 2, 2, 1])
     with cols[0]:
         if status["using_own_drive"]:
-            st.success("Backup-Disk: tilkoblet")
+            st.success("Google Disk: tilkoblet")
         elif status["mode"] == "oauth":
-            st.warning("OAuth OK — mangler backup-mappe")
-        elif status["mode"] == "service_account":
-            st.info("Egen Disk: ikke koblet (valgfri backup)")
+            st.warning("Innlogget — mangler Disk-mappe")
         else:
-            st.info("Egen Disk: ikke koblet (valgfri backup)")
-        st.caption("Import bruker app-lager — egen Disk er backup.")
+            st.warning("Google Disk er ikke koblet")
+        st.caption("Nye bilder lagres på Disk når koblingen er klar. Ellers brukes lokalt lager.")
     with cols[1]:
         email = status.get("connected_email") or "—"
         folder = status.get("folder_name") or status.get("folder_id") or "—"
         st.caption(f"Konto: {email}")
-        st.caption(f"Backup-mappe: {folder}")
+        st.caption(f"Bildemappe: {folder}")
     with cols[2]:
         last = status.get("last_backup") or "Ingen ennå"
-        st.caption("Sist sikkerhetskopiert")
+        st.caption("Sist lagret på Disk")
         st.write(last)
     with cols[3]:
         if st.button("Veiviser", use_container_width=True):
@@ -177,10 +176,10 @@ def render_wizard() -> None:
     _handle_oauth_callback()
 
     step = int(st.session_state.get("wizard_step", 1))
-    st.subheader("Veiviser: Valgfri backup til din Google Disk")
+    st.subheader("Veiviser: Lagre bilder på din Google Disk")
     st.caption(
-        "Primærlager er appens egen sky-mappe. Denne veiviseren kobler *din* Google-konto "
-        "som ekstra sikkerhetskopi. Johnny kan hjelpe med steg 2 én gang."
+        "Til produksjonsversjonen er klar, lagres opplastede bilder på *din* Google Disk. "
+        "Johnny kan hjelpe med steg 2 én gang. Uten kobling lagres bilder lokalt som reserve."
     )
 
     steps = [
@@ -228,7 +227,8 @@ def _step_overview() -> None:
 1. Du (eller Johnny) lager én gang en «nøkkel» i Google Cloud, så appen får lov til å snakke med Drive.
 2. Du logger inn med **din** Google-konto i denne veiviseren.
 3. Du velger eller lager en mappe (f.eks. *Bildearkiv – Galleri Uthuset*).
-4. Når du registrerer verk, lastes bildene opp dit. Metadata (tittel, status, …) ligger fortsatt i Google Sheets som før.
+4. Når du registrerer verk, lastes bildene opp dit — dette er bildelageret til produksjonsversjonen er klar. Metadata (tittel, status, …) ligger fortsatt i Google Sheets som før.
+5. Hvis Disk ikke er koblet, viser appen en tydelig melding og lagrer lokalt som reserve.
 
 **Sikkerhet:** Hemmeligheter lagres lokalt i `.streamlit/` (gitignorert) eller i Streamlit Cloud Secrets — aldri i GitHub.
         """
@@ -265,7 +265,7 @@ Gjør dette én gang. Bruk gjerne Google-kontoen som eier galleriet.
    - Ikke bruk `/oauth2callback` som Disk-adresse.
 5. Kopier **Klient-ID** og **Klienthemmelighet** til neste steg.
 
-Du trenger ikke service account for *bilder* lenger når OAuth er på plass.
+Når Disk er koblet, trenger bildelagringen ikke service account.
 Sheets kan fortsatt bruke den eksisterende service account.
         """
     )
@@ -370,7 +370,7 @@ def _exchange_pasted_code(client: dict, redirect_uri: str, pasted: str) -> None:
         st.session_state[DRIVE_CALLBACK_RESULT_KEY] = result
         st.success(f"Innlogging OK{f' ({email})' if email else ''}.")
         st.session_state["wizard_step"] = 5
-        st.session_state["drive_open_backup_tab"] = True
+        st.session_state["drive_open_disk_tab"] = True
         st.rerun()
     st.error(result.get("error") or "Innlogging feilet.")
 
@@ -464,6 +464,31 @@ def _step_folder() -> None:
         if meta:
             st.info(f"Nåværende mappe: **{meta['name']}** (`{meta['id']}`)")
 
+    known = da.get_folder_meta(service, image_store.KNOWN_BILDER_FOLDER_ID)
+    if known:
+        st.markdown("#### Eksisterende bildemappe")
+        st.caption(
+            f"Mappen **{known['name']}** finnes allerede på Disk. "
+            "Bruk den hvis dette er galleriets bildearkiv."
+        )
+        if st.button(f"Bruk «{known['name']}»", type="primary", key="use_known_bilder_folder"):
+            da.save_local_config(
+                {
+                    "drive_folder_id": known["id"],
+                    "drive_folder_name": known["name"],
+                    "drive_mode": "oauth",
+                    "connected_email": email or "",
+                }
+            )
+            st.success(f"Valgte «{known['name']}».")
+            st.session_state["wizard_step"] = 6
+            st.rerun()
+    else:
+        st.caption(
+            "Fant ikke den kjente bildemappen på denne kontoen. "
+            "Velg en eksisterende mappe under, eller lim inn mappe-ID."
+        )
+
     st.markdown("#### Lag ny mappe")
     with st.form("create_folder_form"):
         name = st.text_input("Mappenavn", value=da.DEFAULT_ARCHIVE_NAME)
@@ -550,8 +575,8 @@ def _step_done() -> None:
         )
         st.markdown(
             """
-Når du lagrer verk under **Registrer Verk**, lastes bildene opp til denne mappen.
-Fanene Galleri / Registrer / Rapporter fungerer som før (Sheets uendret).
+Når du lagrer verk under **Galleri admin** eller **Registrer verk**, lastes bildene opp til denne mappen.
+Dette er midlertidig bildelager til produksjonsversjonen er klar. Sheets er uendret.
 
 **Streamlit Cloud:** lim inn OAuth-blokk + `drive_folder_id` fra lokal config inn i Cloud Secrets.
 Se også `.streamlit/drive_token.json` → `refresh_token`.
@@ -582,7 +607,10 @@ Se også `.streamlit/drive_token.json` → `refresh_token`.
         if st.button("Koble fra OAuth"):
             da.clear_oauth_connection()
             st.session_state["wizard_step"] = 1
-            st.warning("OAuth-tilkobling fjernet. Appen faller tilbake til service account om den finnes.")
+            st.warning(
+                "Disk-tilkobling fjernet. Bilder lagres lokalt som reserve "
+                "til Disk kobles på nytt."
+            )
             st.rerun()
     with c3:
         if st.button("Lukk veiviser"):

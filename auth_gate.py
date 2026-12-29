@@ -316,7 +316,7 @@ password = "et-sterkt-passord"
 ```
 
 Google-pålogging krever en egen `[auth]`-blokk (Streamlit OIDC).
-Drive-backup bruker `[galleri.oauth]`.
+Google Disk bruker `[galleri.oauth]`.
 Se **DEPLOY-STREAMLIT.md**.
             """
         )
@@ -374,7 +374,7 @@ def render_login_gate(secrets: Any) -> bool:
         st.warning("Pålogging er markert som påkrevd, men ingen metode er konfigurert.")
         st.info(
             "Sett `[galleri.auth] password` og/eller Streamlit `[auth]` "
-            "(Google) i secrets. Drive-backup bruker `[galleri.oauth]`. "
+            "(Google) i secrets. Google Disk bruker `[galleri.oauth]`. "
             "Se DEPLOY-STREAMLIT.md."
         )
         st.stop()
