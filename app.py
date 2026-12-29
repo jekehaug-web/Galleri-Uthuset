@@ -504,9 +504,16 @@ menu = st.radio(
     key="top_menu",
 )
 
-# Teknisk status: kollapset for kunstner; åpen bare ved lagring som ikke er klar
-if storage_status.backend not in {"service_account_drive", "local"} or (
-    storage_status.backend == "local" and menu == "Kunstnerportal"
+# Teknisk status: kollapset for kunstner; åpen bare ved lagring som ikke er klar.
+# Skjul den på innloggingsskjermen, så Kunstnerportalen starter med Logg inn.
+portal_locked = (
+    menu == "Kunstnerportal"
+    and auth_gate.auth_required(st.secrets)
+    and not auth_gate.is_authenticated(st.secrets)
+)
+if (not portal_locked) and (
+    storage_status.backend not in {"service_account_drive", "local"}
+    or (storage_status.backend == "local" and menu == "Kunstnerportal")
 ):
     with st.expander("Teknisk status (lagring)", expanded=storage_status.backend not in {"service_account_drive", "local"}):
         if storage_status.backend == "service_account_drive":

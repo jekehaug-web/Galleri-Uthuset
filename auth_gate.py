@@ -9,6 +9,7 @@ from typing import Any
 import streamlit as st
 
 import drive_auth as da
+import ui_theme
 
 
 SESSION_AUTH_KEY = "galleri_authenticated"
@@ -160,7 +161,9 @@ For **Logg inn**-skjerm, legg til passord og/eller Google i Cloud Secrets:
 password = "et-sterkt-passord"
 ```
 
-Se **DEPLOY-STREAMLIT.md** for Google `[auth]`.
+Google-pålogging krever en egen `[auth]`-blokk (Streamlit OIDC).
+Drive-backup bruker `[galleri.oauth]`.
+Se **DEPLOY-STREAMLIT.md**.
             """
         )
 
@@ -196,28 +199,36 @@ def render_login_gate(secrets: Any) -> bool:
     except Exception:
         pass
 
-    st.title("Galleri Uthuset")
-    st.subheader("Logg inn")
-    st.write(
-        "Dette er Hannes private bildearkiv. "
-        "Logg inn for å åpne **ditt galleri**."
-    )
-
     has_pwd = password_configured(secrets)
     has_google = google_auth_configured(secrets)
+
+    if has_pwd and has_google:
+        lede = "Dette er ditt private bildearkiv. Logg inn med passord eller med Google-konto."
+    elif has_google:
+        lede = "Dette er ditt private bildearkiv. Logg inn med Google-kontoen din."
+    else:
+        lede = "Dette er ditt private bildearkiv. Logg inn med passordet til arkivet."
+
+    ui_theme.render_brand_hero(lede=lede)
+    st.markdown('<div class="gu-section-label">Logg inn</div>', unsafe_allow_html=True)
 
     if not has_pwd and not has_google:
         st.warning("Pålogging er markert som påkrevd, men ingen metode er konfigurert.")
         st.info(
             "Sett `[galleri.auth] password` og/eller Streamlit `[auth]` "
-            "(Google) i secrets. Se DEPLOY-STREAMLIT.md."
+            "(Google) i secrets. Drive-backup bruker `[galleri.oauth]`. "
+            "Se DEPLOY-STREAMLIT.md."
         )
         st.stop()
 
     if has_pwd:
         with st.form("passord_login"):
             pwd = st.text_input("Passord", type="password")
-            submitted = st.form_submit_button("Logg inn med passord", type="primary")
+            submitted = st.form_submit_button(
+                "Logg inn med passord",
+                type="primary",
+                use_container_width=True,
+            )
             if submitted:
                 if _verify_password(secrets, pwd):
                     st.session_state[SESSION_AUTH_KEY] = True
@@ -228,28 +239,34 @@ def render_login_gate(secrets: Any) -> bool:
                     st.error("Feil passord.")
 
     if has_pwd and has_google:
-        st.markdown("---")
-        st.caption("eller")
+        st.markdown(
+            '<p class="gu-login-or">eller</p>',
+            unsafe_allow_html=True,
+        )
 
     if has_google:
-        st.write("Logg inn med Google-kontoen din.")
+        st.write("Fortsett med Google-kontoen som hører til arkivet.")
         # Navngitt provider hvis [auth.google] finnes
         provider = None
         if _safe_get(secrets, "auth", "google", "client_id"):
             provider = "google"
+        google_kwargs: dict[str, Any] = {
+            "type": "primary" if not has_pwd else "secondary",
+            "use_container_width": True,
+        }
         try:
             if provider:
                 st.button(
                     "Logg inn med Google",
                     on_click=st.login,
                     kwargs={"provider": provider},
-                    type="primary" if not has_pwd else "secondary",
+                    **google_kwargs,
                 )
             else:
                 st.button(
                     "Logg inn med Google",
                     on_click=st.login,
-                    type="primary" if not has_pwd else "secondary",
+                    **google_kwargs,
                 )
         except Exception as err:
             st.error(f"Google-innlogging er ikke klar: {err}")
