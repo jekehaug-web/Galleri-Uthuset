@@ -311,8 +311,8 @@ def render_innstillinger_tab(
         if uploaded is not None:
             if drive_service is None or not folder_id:
                 st.warning(
-                    "App-lager / Drive er ikke klart for bakgrunnsopplasting. "
-                    "Sjekk at service account (Sheets-secrets) fungerer."
+                    "Google Disk er ikke koblet for bakgrunnsopplasting. "
+                    "Koble Disk under fanen **Disk**, eller bruk bakgrunn fra nett."
                 )
             else:
                 if st.button("Lagre opplastet bakgrunn"):

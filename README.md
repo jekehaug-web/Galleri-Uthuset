@@ -1,8 +1,8 @@
 # Galleri Uthuset
 
-Streamlit-app for verk, salg og statistikk — Google Sheets for metadata, app-eiet Drive (service account) for bilder.
+Streamlit-app for verk, salg og statistikk — Google Sheets for metadata, Google Disk for bilder.
 
-**Steg 1 (bildearkiv):** Hanne-first. Pålogging i Kunstnerportalen (passord og/eller Google) → deretter **eget galleri**. Etter innlogging kan nåværende bruker åpne det eksisterende arkivet, eller en ny kunstner kan registrere seg med navn og e-post og få et eget, atskilt arkiv. Google-knappen vises når Streamlit `[auth]` er komplett. Drive-backup `[galleri.oauth]` er en egen OAuth-bruk. Streamlit Cloud kan i tillegg kreve plattformens egen innlogging før appen vises. **Import krever ikke** Hannes egen Disk: bilder lagres i appens sky-mappe via service account (samme som Sheets). Egen Disk under **Backup / Disk** er valgfri backup (OAuth). Primær admin-flate: **Galleri admin** (import via fil/kamera + rediger metadata). Verk kan samles i **serier**, merkes med **egne stikkord** og **arbeidsstatus** (Ny, Under arbeid, Ferdig, Arkivert), og få **historikk** for solgt, gave og kastet. Bakgrunn settes under **Innstillinger** (arkiv / Lorem Picsum / opplasting). Uten Sheets-secrets lagres verk lokalt i `.streamlit/verk_local.json`.
+**Steg 1 (bildearkiv):** Hanne-first. Pålogging i Kunstnerportalen (passord og/eller Google) → deretter **eget galleri**. Etter innlogging kan nåværende bruker åpne det eksisterende arkivet, eller en ny kunstner kan registrere seg med navn og e-post og få et eget, atskilt arkiv. Google-knappen vises når Streamlit `[auth]` er komplett. Disk-kobling `[galleri.oauth]` er en egen OAuth-bruk. Streamlit Cloud kan i tillegg kreve plattformens egen innlogging før appen vises. **Til produksjonsversjonen er klar** lagres opplastede bilder på kunstnerens egen Google Disk når Disk er koblet under fanen **Disk**. Hvis Disk ikke er koblet, viser appen en tydelig melding og lagrer lokalt som reserve. Primær admin-flate: **Galleri admin** (import via fil/kamera + rediger metadata). Verk kan samles i **serier**, merkes med **egne stikkord** og **arbeidsstatus** (Ny, Under arbeid, Ferdig, Arkivert), og få **historikk** for solgt, gave og kastet. Bakgrunn settes under **Innstillinger** (arkiv / Lorem Picsum / opplasting). Uten Sheets-secrets lagres verk lokalt i `.streamlit/verk_local.json`.
 
 ## Mobil
 
@@ -17,7 +17,7 @@ python scripts/setup-streamlit-secrets.py   # Sheets + ev. gammel Drive-mappe
 streamlit run app.py
 ```
 
-Deretter: logg inn (krever auth-secrets) → importer via **Galleri admin**. Valgfritt: **Backup / Disk**-veiviseren for Hannes egen Disk.
+Deretter: logg inn (krever auth-secrets) → velg eller registrer arkiv → koble **Disk** → importer via **Galleri admin**. Uten Disk-kobling lagres bilder lokalt som reserve.
 
 Alternativ CLI-innlogging etter at `[galleri.oauth]` ligger i secrets:
 

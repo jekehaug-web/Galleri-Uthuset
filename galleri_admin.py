@@ -258,44 +258,28 @@ def render_add_section(
     st.markdown("### Legg til verk")
     if store is None or not store.ready:
         st.error(
-            "Bildelager er ikke klart. Sett opp Shared Drive for service account "
-            "(`galleri.shared_drive_id` + `[connections.gsheets]`), "
-            "eller kjør lokalt. Hannes egen Disk er valgfri backup under **Backup / Disk**."
+            "Bildelager er ikke klart. Koble Google Disk under fanen **Disk**, "
+            "eller kjør lokalt så bilder kan lagres under `.streamlit/media/`."
         )
         if store is not None and store.status.message:
             st.markdown(store.status.message)
         else:
-            st.markdown(image_store.SA_QUOTA_GUIDANCE_NO)
+            st.markdown(image_store.DRIVE_NOT_CONNECTED_NO)
         return
 
-    if store.status.backend == "service_account_drive":
-        if store.status.using_shared_drive:
-            st.caption(
-                "Bilder lagres i Shared Drive (service account). "
-                "Hannes egen Disk er valgfri backup (Backup / Disk)."
-            )
-        else:
-            st.warning(
-                "Shared Drive er ikke satt (`galleri.shared_drive_id`). "
-                "Service account har ikke kvote på vanlig Min disk — "
-                "opplasting kan feile med HTTP 403. Johnny bør sette Shared Drive i Secrets."
-            )
-            with st.expander("Slik fikser Johnny lagring (Shared Drive / OAuth)", expanded=False):
-                st.markdown(image_store.SA_QUOTA_GUIDANCE_NO)
+    if store.status.backend == "oauth_drive":
+        st.caption(store.status.message)
+    elif store.status.backend == "service_account_drive":
+        st.caption(store.status.message)
     else:
+        st.warning(store.status.message or image_store.DRIVE_NOT_CONNECTED_NO)
         with st.expander("Teknisk: bildelager", expanded=False):
-            st.caption(store.status.message)
             if store.status.detail:
                 st.caption(store.status.detail)
-            if store.status.detail and image_store.is_sa_storage_quota_error(
-                Exception(store.status.detail)
-            ):
-                st.markdown(image_store.SA_QUOTA_GUIDANCE_NO)
-            else:
-                st.caption(
-                    "Lokalt fungerer lagring. For sky: Shared Drive + "
-                    "`[connections.gsheets]` (se DEPLOY-STREAMLIT.md)."
-                )
+            st.caption(
+                "Lokalt fungerer lagring på denne maskinen. "
+                "Koble Disk under fanen **Disk** så bildene ligger på Google Disk."
+            )
 
     render_camera_access_help()
 
@@ -402,11 +386,12 @@ def render_add_section(
                 updated = schema.ensure_schema(updated)
                 conn.update(data=updated[schema.SCHEMA_COLUMNS])
                 clear_cache()
-                where = (
-                    "app-lager + Sheets"
-                    if store.status.backend == "service_account_drive"
-                    else "lokalt lager + Sheets"
-                )
+                if store.status.backend == "oauth_drive":
+                    where = "Google Disk"
+                elif store.status.backend == "service_account_drive":
+                    where = "sky-lager"
+                else:
+                    where = "lokalt lager (Disk ikke koblet)"
                 if len(rows) == 1:
                     st.session_state["galleri_flash"] = (
                         f"«{rows[0]['Tittel']}» er lagret ({where})."

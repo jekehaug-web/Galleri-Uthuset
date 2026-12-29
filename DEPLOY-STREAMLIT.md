@@ -18,7 +18,7 @@ Regneark: **Galleri_Uthuset_DB**
 
 Service account `galleri-app@galleriuthuset.iam.gserviceaccount.com` må ha **Editor** på arket.
 
-For **Hannes egen Disk** (anbefalt): fullfør OAuth-veiviseren lokalt (fane **Backup / Disk**), deretter legg til i Cloud Secrets:
+For **kunstnerens egen Disk** (midlertidig bildelager til produksjon): fullfør OAuth-veiviseren lokalt (fane **Disk**), deretter legg til i Cloud Secrets:
 
 ```toml
 [galleri.oauth]
@@ -29,7 +29,7 @@ redirect_uri = "https://DIN-APP.streamlit.app/"
 
 [galleri]
 drive_folder_id = "MAPPE_ID_FRA_VEIVISER"
-drive_folder_name = "Bildearkiv – Galleri Uthuset"
+drive_folder_name = "Galleri_Uthuset_Bilder"
 drive_mode = "oauth"
 ```
 
@@ -55,7 +55,7 @@ Når minst én metode er satt under secrets, kreves innlogging. Etter login åpn
 Google-knappen vises bare når **alle** disse feltene finnes i `[auth]`:
 `client_id`, `client_secret`, `cookie_secret`, `redirect_uri`, `server_metadata_url`.
 Uten komplett `[auth]` vises bare passord (hvis passord er satt).
-`[galleri.oauth]` gjelder Drive-backup. Google-pålogging bruker `[auth]`.
+`[galleri.oauth]` gjelder Google Disk for bilder. Google-pålogging bruker `[auth]`.
 
 **A) Passord** — legg til:
 
@@ -96,7 +96,7 @@ client_secret = "..."
 server_metadata_url = "https://accounts.google.com/.well-known/openid-configuration"
 ```
 
-Merk: `[auth]` (app-pålogging) og `[galleri.oauth]` (Drive-backup) er **to ulike** OAuth-bruksområder. De kan dele samme `client_id`/`client_secret` hvis begge redirect-URI-ene er registrert.
+Merk: `[auth]` (app-pålogging) og `[galleri.oauth]` (Google Disk) er **to ulike** OAuth-bruksområder. De kan dele samme `client_id`/`client_secret` hvis begge redirect-URI-ene er registrert.
 
 Midlertidig åpne appen uten login: `[galleri.auth] require = false`.
 
@@ -133,36 +133,23 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-### Primærlager for bilder (uten Hannes Disk)
+### Midlertidig bildelager: kunstnerens Google Disk
 
-Import trenger **ikke** OAuth til Hannes egen Disk. Primærlager er appens
-Drive via **samme service account** som Sheets (`[connections.gsheets]`).
+Til produksjonsversjonen er klar, lagres opplastede bilder på **kunstnerens egen Disk**
+når OAuth-veiviseren under fanen **Disk** er fullført.
 
-**Viktig:** Service accounts har **ingen lagringskvote på vanlig «Min disk»**.
-Opplasting dit gir typisk `HttpError 403: Service Accounts do not have storage quota`.
-Bruk **Shared Drive** (anbefalt) for varig app-lager:
+1. Legg `[galleri.oauth]` (`client_id`, `client_secret`, `redirect_uri`) i Secrets.
+2. Åpne Kunstnerportalen → fane **Disk** → fullfør veiviseren.
+3. Velg den eksisterende mappen **Galleri_Uthuset_Bilder**
+   (ID `1jeRkZ9vFOAJs3CtJkdXM3J9hlwQtxudJ`) eller en annen mappe på samme Disk.
+4. For Streamlit Cloud: lim inn `refresh_token` og `drive_folder_id` i Cloud Secrets.
 
-1. Aktiver **Google Drive API** i Google Cloud-prosjektet til service account.
-2. Opprett en **Shared Drive** (f.eks. «Galleri Uthuset App»).
-3. Legg til service account-e-posten som **Content manager** (eller Manager) på Shared Drive.
-4. (Valgfritt) opprett undermappe `Galleri Uthuset – App-lager` i Shared Drive.
-5. Sett i Cloud Secrets:
+Hvis Disk **ikke** er koblet, viser appen en tydelig melding og lagrer bilder
+**lokalt som reserve** (`.streamlit/media/`). Lokalt lager er **ikke varig** på Streamlit Cloud.
 
-```toml
-[galleri]
-shared_drive_id = "SHARED_DRIVE_ID"
-# Valgfritt — mappe inne i Shared Drive (ellers oppretter appen mappen automatisk):
-app_storage_folder_id = "MAPPE_ID"
-app_storage_folder_name = "Galleri Uthuset – App-lager"
-```
-
-Shared Drive-ID finner du i URL når du åpner Shared Drive
-(`https://drive.google.com/drive/folders/SHARED_DRIVE_ID`).
-
-Uten Shared Drive faller appen tilbake til **lokalt lager**
-(`.streamlit/media/` + `verk_local.json`) — greit lokalt, **ikke varig** på Streamlit Cloud.
-
-**Backup / Disk**-veiviseren forblir valgfri: kopierer nye opplastinger til Hannes egen Disk når OAuth er koblet.
+Service account har fortsatt **ingen lagringskvote på vanlig Min disk**.
+Shared Drive kan brukes som alternativt app-lager når Disk ikke er koblet
+og `galleri.shared_drive_id` er satt. Uten Disk og uten Shared Drive brukes lokalt lager.
 
 ## Feilsøking
 
@@ -171,8 +158,8 @@ Uten Shared Drive faller appen tilbake til **lokalt lager**
 | Error installing requirements | Sjekk at `requirements.txt` bruker PyPI-navnet `st-gsheets-connection` (ikke `streamlit-gsheets-connection`). Redeploy etter merge. |
 | Spreadsheet must be specified | Secrets mangler `spreadsheet = "https://..."` under `[connections.gsheets]` |
 | Permission denied (Sheets) | Del arket med service account-e-posten |
-| Import feiler / tomt etter lagring | Primærlager = SA + **Shared Drive**. Aktiver Drive API; sett `galleri.shared_drive_id`; sjekk feilmeldingen øverst i appen |
-| HttpError 403 storage quota (SA) | SA har ikke kvote på Min disk. Opprett Shared Drive, gi SA tilgang, sett `shared_drive_id` i Secrets. Evt. lokal fallback midlertidig |
+| Import feiler / tomt etter lagring | Koble **Disk** i Kunstnerportalen. Uten Disk: sjekk lokal reserve og feilmeldingen i appen |
+| HttpError 403 storage quota (SA) | SA har ikke kvote på Min disk. Koble kunstnerens egen Disk, eller bruk Shared Drive. Lokal reserve ellers |
 | Ingen login-skjerm | Secrets mangler `[galleri.auth]` / `[auth]` — appen viser oppsettsbanner. Legg til passord eller Google-OIDC |
 | Drive OAuth feiler | Sjekk at redirect URI matcher Cloud/lokal URL; at Hanne er testbruker på samtykkeskjermen |
 | Mangler refresh_token | Logg inn på nytt med `prompt=consent`, eller kjør `scripts/drive_oauth_connect.py` |
