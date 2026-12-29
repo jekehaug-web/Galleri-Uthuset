@@ -109,7 +109,7 @@ def render_mitt_galleri(df: pd.DataFrame) -> None:
     st.caption("Verkene er samlet i serier. Filtrer på serie, egne stikkord eller hvor de er i arbeidet.")
     work = schema.ensure_schema(df)
     if work.empty:
-        st.caption("Galleriet er tomt. Bruk Galleri admin for å legge inn det første verket.")
+        st.caption("Dette arkivet er tomt. Bruk Galleri admin for å legge inn det første verket.")
         return
 
     subset = _filter_archive(work)

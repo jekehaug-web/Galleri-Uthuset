@@ -29,6 +29,7 @@ SCHEMA_COLUMNS: list[str] = [
     "Tagger",
     "Arbeidsstatus",
     "Historikk",
+    "Kunstner_ID",
 ]
 
 # Kanoniske statusverdier (norsk UI) — salgsstatus.
@@ -432,6 +433,7 @@ def ensure_schema(df: pd.DataFrame | None) -> pd.DataFrame:
     out["Historikk"] = out["Historikk"].map(lambda v: format_history(parse_history(v)))
     for col, default in (
         ("Kunstner", ""),
+        ("Kunstner_ID", ""),
         ("Vis_Paa_Startside", "ja"),
         ("Vis_Paa_Kunstnerside", "ja"),
         ("Vis_I_Nettbutikk", "ja"),
