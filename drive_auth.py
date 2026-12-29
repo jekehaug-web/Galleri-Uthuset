@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import json
+import secrets as pysecrets
 import tomllib
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse, urlunparse
 
 from google.auth.transport.requests import Request
 from google.oauth2 import service_account
@@ -18,12 +21,20 @@ ROOT = Path(__file__).resolve().parent
 STREAMLIT_DIR = ROOT / ".streamlit"
 TOKEN_PATH = STREAMLIT_DIR / "drive_token.json"
 LOCAL_CONFIG_PATH = STREAMLIT_DIR / "galleri_local.toml"
+PENDING_OAUTH_PATH = STREAMLIT_DIR / "drive_oauth_pending.json"
 
 # Begrenset nok til arkivbruk, bred nok til å velge eksisterende mappe.
 DRIVE_SCOPES = ["https://www.googleapis.com/auth/drive"]
 
 FOLDER_MIME = "application/vnd.google-apps.folder"
 DEFAULT_ARCHIVE_NAME = "Bildearkiv – Galleri Uthuset"
+
+GOOGLE_OIDC_METADATA_URL = (
+    "https://accounts.google.com/.well-known/openid-configuration"
+)
+DRIVE_OAUTH_STATE_PREFIX = "galleri-drive."
+DEFAULT_DRIVE_REDIRECT_URI = "http://localhost:8501/"
+STREAMLIT_LOGIN_CALLBACK_SUFFIX = "/oauth2callback"
 
 
 def _safe_secrets_get(secrets: Any, *keys: str, default: Any = None) -> Any:
@@ -65,13 +76,25 @@ def save_local_config(updates: dict[str, Any]) -> None:
     LOCAL_CONFIG_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def oauth_client_from_secrets(secrets: Any) -> dict[str, str] | None:
-    client_id = _safe_secrets_get(secrets, "galleri", "oauth", "client_id")
-    client_secret = _safe_secrets_get(secrets, "galleri", "oauth", "client_secret")
-    if not client_id or not client_secret:
-        # Alternativ flat struktur
-        client_id = client_id or _safe_secrets_get(secrets, "oauth", "client_id")
-        client_secret = client_secret or _safe_secrets_get(secrets, "oauth", "client_secret")
+def query_value(params: Any, key: str) -> str | None:
+    """Hent én query-verdi som streng (Streamlit kan gi liste i eldre versjoner)."""
+    if params is None:
+        return None
+    try:
+        raw = params.get(key)
+    except Exception:
+        raw = None
+    if raw is None:
+        return None
+    if isinstance(raw, (list, tuple)):
+        raw = raw[0] if raw else None
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    return text or None
+
+
+def _oauth_client_pair(client_id: Any, client_secret: Any) -> dict[str, str] | None:
     if not client_id or not client_secret:
         return None
     return {
@@ -80,6 +103,271 @@ def oauth_client_from_secrets(secrets: Any) -> dict[str, str] | None:
         "auth_uri": "https://accounts.google.com/o/oauth2/auth",
         "token_uri": "https://oauth2.googleapis.com/token",
     }
+
+
+def oauth_client_from_secrets(secrets: Any) -> dict[str, str] | None:
+    """
+    Disk-OAuth-klient.
+
+    Prioritet: [galleri.oauth] → flat [oauth] → [auth] → [auth.google].
+    Gjenbruk av [auth] tar bare client_id/secret — aldri app-login sin
+    redirect_uri (/oauth2callback) og aldri Drive-scope inn i st.login.
+    """
+    pair = _oauth_client_pair(
+        _safe_secrets_get(secrets, "galleri", "oauth", "client_id"),
+        _safe_secrets_get(secrets, "galleri", "oauth", "client_secret"),
+    )
+    if pair:
+        return pair
+    pair = _oauth_client_pair(
+        _safe_secrets_get(secrets, "oauth", "client_id"),
+        _safe_secrets_get(secrets, "oauth", "client_secret"),
+    )
+    if pair:
+        return pair
+    pair = _oauth_client_pair(
+        _safe_secrets_get(secrets, "auth", "client_id"),
+        _safe_secrets_get(secrets, "auth", "client_secret"),
+    )
+    if pair:
+        return pair
+    return _oauth_client_pair(
+        _safe_secrets_get(secrets, "auth", "google", "client_id"),
+        _safe_secrets_get(secrets, "auth", "google", "client_secret"),
+    )
+
+
+def missing_drive_oauth_message(secrets: Any) -> str | None:
+    if oauth_client_from_secrets(secrets) is not None:
+        return None
+    return (
+        "Mangler OAuth-nøkler for Disk. Legg inn `client_id` og `client_secret` "
+        "under `[galleri.oauth]`. Hvis Google-pålogging allerede bruker samme "
+        "Web-klient, kan Disk-flyten gjenbruke `[auth]` — men Disk trenger egen "
+        "omdirigeringsadresse (appens rot, ikke `/oauth2callback`)."
+    )
+
+
+def is_streamlit_login_callback_path(path: str | None) -> bool:
+    if not path:
+        return False
+    cleaned = str(path).split("?", 1)[0].rstrip("/")
+    return cleaned.endswith(STREAMLIT_LOGIN_CALLBACK_SUFFIX)
+
+
+def _redirect_path_has_login_callback(uri: str) -> bool:
+    path = (urlparse(uri).path or "").rstrip("/")
+    return path.endswith(STREAMLIT_LOGIN_CALLBACK_SUFFIX)
+
+
+def normalize_drive_redirect_uri(uri: str | None) -> str:
+    """Disk-callback skal treffe app-roten med skråstrek, aldri /oauth2callback."""
+    text = (uri or "").strip()
+    if not text:
+        return DEFAULT_DRIVE_REDIRECT_URI
+    if _redirect_path_has_login_callback(text):
+        raise ValueError(
+            "Disk-innlogging kan ikke bruke `/oauth2callback`. "
+            "Den adressen er forbeholdt Google-pålogging i appen. "
+            "Bruk appens rot, for eksempel `http://localhost:8501/`."
+        )
+    parsed = urlparse(text)
+    path = parsed.path or "/"
+    if not path.endswith("/"):
+        path = path + "/"
+    return urlunparse((parsed.scheme, parsed.netloc, path, "", "", ""))
+
+
+def drive_redirect_from_auth_redirect(auth_redirect: str | None) -> str | None:
+    """Utled Disk-rot fra app-login sin /oauth2callback-adresse."""
+    if not auth_redirect:
+        return None
+    text = str(auth_redirect).strip()
+    suffix = STREAMLIT_LOGIN_CALLBACK_SUFFIX
+    if text.endswith(suffix):
+        base = text[: -len(suffix)]
+        return normalize_drive_redirect_uri(base or DEFAULT_DRIVE_REDIRECT_URI)
+    if text.endswith(suffix + "/"):
+        base = text[: -len(suffix + "/")]
+        return normalize_drive_redirect_uri(base or DEFAULT_DRIVE_REDIRECT_URI)
+    return None
+
+
+def resolve_drive_redirect_uri(
+    secrets: Any,
+    *,
+    session_value: str | None = None,
+    local_value: str | None = None,
+) -> str:
+    """Finn Disk redirect_uri. Session alene er ikke nok etter Google-redirect."""
+    candidates = [
+        session_value,
+        _safe_secrets_get(secrets, "galleri", "oauth", "redirect_uri"),
+        _safe_secrets_get(secrets, "oauth", "redirect_uri"),
+        local_value,
+        drive_redirect_from_auth_redirect(
+            _safe_secrets_get(secrets, "auth", "redirect_uri")
+        ),
+        DEFAULT_DRIVE_REDIRECT_URI,
+    ]
+    last_error: Exception | None = None
+    for raw in candidates:
+        if not raw:
+            continue
+        try:
+            return normalize_drive_redirect_uri(str(raw))
+        except ValueError as err:
+            last_error = err
+            continue
+    if last_error:
+        raise last_error
+    return DEFAULT_DRIVE_REDIRECT_URI
+
+
+def encode_drive_oauth_state(nonce: str, redirect_uri: str) -> str:
+    packed = (
+        base64.urlsafe_b64encode(redirect_uri.encode("utf-8"))
+        .decode("ascii")
+        .rstrip("=")
+    )
+    return f"{DRIVE_OAUTH_STATE_PREFIX}{nonce}.{packed}"
+
+
+def decode_drive_oauth_state(state: str | None) -> dict[str, str] | None:
+    if not state:
+        return None
+    text = str(state)
+    if not text.startswith(DRIVE_OAUTH_STATE_PREFIX):
+        return None
+    rest = text[len(DRIVE_OAUTH_STATE_PREFIX) :]
+    if "." not in rest:
+        return None
+    nonce, packed = rest.split(".", 1)
+    if not nonce or not packed:
+        return None
+    pad = "=" * (-len(packed) % 4)
+    try:
+        redirect = base64.urlsafe_b64decode(packed + pad).decode("utf-8")
+    except Exception:
+        return None
+    return {"nonce": nonce, "redirect_uri": redirect}
+
+
+def save_pending_oauth(pending: dict[str, Any]) -> Path:
+    STREAMLIT_DIR.mkdir(parents=True, exist_ok=True)
+    PENDING_OAUTH_PATH.write_text(
+        json.dumps(pending, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    return PENDING_OAUTH_PATH
+
+
+def load_pending_oauth() -> dict[str, Any] | None:
+    if not PENDING_OAUTH_PATH.exists():
+        return None
+    try:
+        data = json.loads(PENDING_OAUTH_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def clear_pending_oauth() -> None:
+    if PENDING_OAUTH_PATH.exists():
+        PENDING_OAUTH_PATH.unlink()
+
+
+def is_drive_oauth_callback(
+    query: Any,
+    *,
+    path: str | None = None,
+    pending: dict[str, Any] | None = None,
+) -> bool:
+    """True når URL-en er Disk-callback, ikke Streamlit /oauth2callback."""
+    if is_streamlit_login_callback_path(path):
+        return False
+    code = query_value(query, "code")
+    error = query_value(query, "error")
+    state = query_value(query, "state")
+    if not code and not error:
+        return False
+    if decode_drive_oauth_state(state):
+        return True
+    pending = pending if pending is not None else load_pending_oauth()
+    if pending and (code or error):
+        pending_state = str(pending.get("state") or "")
+        if not state or state == pending_state:
+            return True
+    return False
+
+
+def resolve_callback_redirect_uri(
+    *,
+    state: str | None,
+    pending: dict[str, Any] | None,
+    secrets: Any,
+    session_value: str | None = None,
+    local_value: str | None = None,
+) -> str:
+    decoded = decode_drive_oauth_state(state)
+    if decoded and decoded.get("redirect_uri"):
+        return normalize_drive_redirect_uri(decoded["redirect_uri"])
+    if pending and pending.get("redirect_uri"):
+        return normalize_drive_redirect_uri(str(pending["redirect_uri"]))
+    return resolve_drive_redirect_uri(
+        secrets, session_value=session_value, local_value=local_value
+    )
+
+
+def norwegian_oauth_error(err: Exception | str) -> str:
+    text = str(err)
+    low = text.lower()
+    if "redirect_uri" in low or "redirect uri" in low:
+        return (
+            "Google avviste omdirigeringsadressen. Disk-innlogging må bruke "
+            "appens rot (med skråstrek til slutt), for eksempel "
+            "`https://DIN-APP.streamlit.app/`. `/oauth2callback` gjelder bare "
+            "Google-pålogging i appen. Registrer Disk-adressen i Google Cloud."
+        )
+    if "invalid_client" in low:
+        return (
+            "Google fant ikke OAuth-klienten. Sjekk `client_id` og "
+            "`client_secret` i secrets, og at Disk-redirect matcher Google Cloud."
+        )
+    if "invalid_grant" in low:
+        return (
+            "Google-koden er utløpt eller allerede brukt. "
+            "Start Disk-innlogging på nytt fra veiviseren."
+        )
+    if "refresh_token" in low:
+        return (
+            "Google ga ikke refresh_token. Start innlogging på nytt og godta "
+            "tilgangen. Fjern eventuelt gammel app-tilgang under Google-konto "
+            "→ Sikkerhet → Tredjepartsapper."
+        )
+    return f"Kunne ikke fullføre Disk-innlogging: {text}"
+
+
+def begin_drive_oauth(client: dict[str, str], redirect_uri: str) -> dict[str, Any]:
+    """Start Disk-OAuth: lagre state, redirect_uri og PKCE før Google-redirect."""
+    redirect_uri = normalize_drive_redirect_uri(redirect_uri)
+    nonce = pysecrets.token_urlsafe(16)
+    state = encode_drive_oauth_state(nonce, redirect_uri)
+    flow = build_oauth_flow(client, redirect_uri)
+    auth_url = auth_url_for_flow(flow, state=state)
+    pending = {
+        "state": state,
+        "nonce": nonce,
+        "redirect_uri": redirect_uri,
+        "code_verifier": flow.code_verifier,
+        "created_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+    }
+    save_pending_oauth(pending)
+    try:
+        save_local_config({"oauth_redirect_uri": redirect_uri})
+    except Exception:
+        pass
+    return {**pending, "auth_url": auth_url}
 
 
 def load_token_dict(secrets: Any | None = None) -> dict[str, Any] | None:
@@ -146,7 +434,13 @@ def credentials_from_token(token_data: dict[str, Any]) -> Credentials:
     return creds
 
 
-def build_oauth_flow(client: dict[str, str], redirect_uri: str) -> Flow:
+def build_oauth_flow(
+    client: dict[str, str],
+    redirect_uri: str,
+    *,
+    code_verifier: str | None = None,
+) -> Flow:
+    redirect_uri = normalize_drive_redirect_uri(redirect_uri)
     client_config = {
         "web": {
             "client_id": client["client_id"],
@@ -156,11 +450,14 @@ def build_oauth_flow(client: dict[str, str], redirect_uri: str) -> Flow:
             "redirect_uris": [redirect_uri],
         }
     }
-    return Flow.from_client_config(
-        client_config,
-        scopes=DRIVE_SCOPES,
-        redirect_uri=redirect_uri,
-    )
+    kwargs: dict[str, Any] = {
+        "scopes": DRIVE_SCOPES,
+        "redirect_uri": redirect_uri,
+    }
+    if code_verifier:
+        kwargs["code_verifier"] = code_verifier
+        kwargs["autogenerate_code_verifier"] = False
+    return Flow.from_client_config(client_config, **kwargs)
 
 
 def auth_url_for_flow(flow: Flow, state: str | None = None) -> str:
@@ -175,9 +472,133 @@ def auth_url_for_flow(flow: Flow, state: str | None = None) -> str:
     return auth_url
 
 
-def exchange_code(flow: Flow, code: str) -> Credentials:
+def exchange_code(
+    flow: Flow,
+    code: str,
+    *,
+    code_verifier: str | None = None,
+) -> Credentials:
+    if code_verifier:
+        flow.code_verifier = code_verifier
+        flow.autogenerate_code_verifier = False
     flow.fetch_token(code=code.strip())
     return flow.credentials
+
+
+def complete_drive_oauth_callback(
+    *,
+    secrets: Any,
+    query: Any,
+    path: str | None = None,
+    pending: dict[str, Any] | None = None,
+    session_redirect: str | None = None,
+    local_redirect: str | None = None,
+    exchange_fn=None,
+    fetch_email_fn=None,
+) -> dict[str, Any]:
+    """
+    Bytt Disk-callback mot token uten Streamlit-UI.
+    Returnerer {handled, ok, error, email, refresh_token_missing, redirect_uri}.
+    """
+    pending = pending if pending is not None else load_pending_oauth()
+    result: dict[str, Any] = {
+        "handled": False,
+        "ok": False,
+        "error": None,
+        "email": None,
+        "refresh_token_missing": False,
+        "redirect_uri": None,
+    }
+    if not is_drive_oauth_callback(query, path=path, pending=pending):
+        return result
+
+    result["handled"] = True
+    oauth_error = query_value(query, "error")
+    if oauth_error:
+        desc = query_value(query, "error_description") or oauth_error
+        result["error"] = norwegian_oauth_error(desc)
+        return result
+
+    code = query_value(query, "code")
+    state = query_value(query, "state")
+    client = oauth_client_from_secrets(secrets)
+    if not client:
+        result["error"] = missing_drive_oauth_message(secrets)
+        return result
+
+    try:
+        redirect_uri = resolve_callback_redirect_uri(
+            state=state,
+            pending=pending,
+            secrets=secrets,
+            session_value=session_redirect,
+            local_value=local_redirect,
+        )
+    except ValueError as err:
+        result["error"] = str(err)
+        return result
+    result["redirect_uri"] = redirect_uri
+
+    decoded = decode_drive_oauth_state(state)
+    if pending and pending.get("state") and state and state != pending.get("state"):
+        if not decoded:
+            result["error"] = (
+                "Disk-innloggingen stemte ikke med den startede økten. "
+                "Start innlogging på nytt fra veiviseren."
+            )
+            return result
+
+    code_verifier = None
+    if pending:
+        code_verifier = pending.get("code_verifier")
+    if not code_verifier:
+        result["error"] = (
+            "Disk-innloggingen mistet sikkerhetsnøkkelen etter Google-redirect. "
+            "Start innlogging på nytt fra veiviseren."
+        )
+        return result
+
+    try:
+        flow = build_oauth_flow(client, redirect_uri, code_verifier=str(code_verifier))
+        if exchange_fn is None:
+            creds = exchange_code(flow, str(code), code_verifier=str(code_verifier))
+        else:
+            creds = exchange_fn(flow, str(code), str(code_verifier))
+        token_data = credentials_to_token_dict(creds, client)
+        if not token_data.get("refresh_token"):
+            result["refresh_token_missing"] = True
+            result["error"] = (
+                "Google ga ikke refresh_token, så Disk-koblingen blir ikke varig. "
+                "Start innlogging på nytt og godta tilgangen. Fjern eventuelt "
+                "gammel app-tilgang under Google-konto → Sikkerhet → Tredjepartsapper."
+            )
+            # Lagre likevel access token lokalt, men merk at Cloud trenger refresh.
+        save_token_dict(token_data)
+        email = None
+        if fetch_email_fn is not None:
+            email = fetch_email_fn()
+        else:
+            try:
+                service, _ = get_drive_service(secrets, prefer="oauth")
+                email = get_user_email(service)
+            except Exception:
+                email = None
+        save_local_config(
+            {
+                "drive_mode": "oauth",
+                "connected_email": email or "",
+                "oauth_redirect_uri": redirect_uri,
+            }
+        )
+        result["email"] = email
+        result["ok"] = not result["refresh_token_missing"]
+        if result["ok"]:
+            result["error"] = None
+        clear_pending_oauth()
+        return result
+    except Exception as err:
+        result["error"] = norwegian_oauth_error(err)
+        return result
 
 
 def credentials_to_token_dict(creds: Credentials, client: dict[str, str]) -> dict[str, Any]:

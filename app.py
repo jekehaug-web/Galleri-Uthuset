@@ -18,6 +18,12 @@ import wizard_drive
 
 st.set_page_config(page_title="Galleri Uthuset", page_icon="🖼️", layout="wide")
 
+# Google-OIDC: fyll inn Googles metadata-URL før login-knappen.
+auth_gate.ensure_google_oidc_defaults()
+# Disk-OAuth: bytt ?code= mot token uansett hvilken side Google lander på.
+wizard_drive.handle_oauth_callback_early()
+wizard_drive.render_drive_callback_banner()
+
 LOCAL_WORKS_PATH = da.STREAMLIT_DIR / "verk_local.json"
 MENU_OPTIONS = ["Startside", "Kunstnere", "Galleri", "Kunstnerportal"]
 PENDING_TOP_MENU_KEY = "pending_top_menu"
@@ -285,15 +291,19 @@ def render_artist_workspace(
         wizard_drive.render_connection_banner()
 
     df = hent_data(conn, f"kunstner:{artist.get('id') or ''}")
+    tab_labels = [
+        "Galleri admin",
+        "Registrer verk",
+        "Mitt galleri",
+        "Oversikt",
+        "Backup",
+        "Innstillinger",
+    ]
+    tab_default = "Backup" if st.session_state.pop("drive_open_backup_tab", None) else None
     tab_admin, tab_registrer, tab_galleri, tab_rapport, tab_backup, tab_innstillinger = st.tabs(
-        [
-            "Galleri admin",
-            "Registrer verk",
-            "Mitt galleri",
-            "Oversikt",
-            "Backup",
-            "Innstillinger",
-        ]
+        tab_labels,
+        default=tab_default,
+        key="kunstnerportal_faner",
     )
 
     with tab_admin:

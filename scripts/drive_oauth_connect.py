@@ -33,10 +33,25 @@ def load_client() -> dict[str, str]:
         with SECRETS.open("rb") as fh:
             data = tomllib.load(fh)
         oauth = (data.get("galleri") or {}).get("oauth") or data.get("oauth") or {}
-        client_id = client_id or oauth.get("client_id")
-        client_secret = client_secret or oauth.get("client_secret")
+        auth = data.get("auth") or {}
+        named = auth.get("google") or {}
+        client_id = (
+            client_id
+            or oauth.get("client_id")
+            or auth.get("client_id")
+            or named.get("client_id")
+        )
+        client_secret = (
+            client_secret
+            or oauth.get("client_secret")
+            or auth.get("client_secret")
+            or named.get("client_secret")
+        )
     if not client_id or not client_secret:
-        print("Mangler client_id/client_secret. Fyll [galleri.oauth] i .streamlit/secrets.toml")
+        print(
+            "Mangler client_id/client_secret. Fyll [galleri.oauth] "
+            "eller [auth] i .streamlit/secrets.toml"
+        )
         sys.exit(1)
     return {
         "client_id": client_id,

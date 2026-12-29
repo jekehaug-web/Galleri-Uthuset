@@ -52,10 +52,16 @@ satt som privat. Det er et eget steg før Kunstnerportalens passord- eller Googl
 
 Når minst én metode er satt under secrets, kreves innlogging. Etter login åpnes **Galleri** (eget arkiv) først.
 
-Google-knappen vises bare når **alle** disse feltene finnes i `[auth]`:
-`client_id`, `client_secret`, `cookie_secret`, `redirect_uri`, `server_metadata_url`.
-Uten komplett `[auth]` vises bare passord (hvis passord er satt).
-`[galleri.oauth]` gjelder Drive-backup. Google-pålogging bruker `[auth]`.
+Google-knappen vises når `[auth]` har `client_id`, `client_secret`, `cookie_secret`
+og `redirect_uri` som ender med `/oauth2callback`.
+`server_metadata_url` kan utelates — appen bruker Googles faste adresse
+`https://accounts.google.com/.well-known/openid-configuration`.
+Hvis `[auth]` er påbegynt men noe mangler, viser Kunstnerportalen en norsk feil
+i stedet for at knappen bare forsvinner. Uten `[auth]` og uten passord slås
+innlogging ikke på.
+`[galleri.oauth]` gjelder Disk. Google-pålogging bruker `[auth]`.
+Disk-flyten kan gjenbruke `client_id`/`client_secret` fra `[auth]`, men
+Disk-redirect er app-roten (med skråstrek), aldri `/oauth2callback`.
 
 **A) Passord** — legg til:
 
@@ -96,7 +102,24 @@ client_secret = "..."
 server_metadata_url = "https://accounts.google.com/.well-known/openid-configuration"
 ```
 
-Merk: `[auth]` (app-pålogging) og `[galleri.oauth]` (Drive-backup) er **to ulike** OAuth-bruksområder. De kan dele samme `client_id`/`client_secret` hvis begge redirect-URI-ene er registrert.
+Merk: `[auth]` (app-pålogging) og `[galleri.oauth]` (Disk) er **to ulike** OAuth-bruksområder.
+De kan dele samme `client_id`/`client_secret` hvis begge redirect-URI-ene er registrert.
+Disk-innloggingen bytter `code` mot token med en gang Google sender deg tilbake,
+også om du lander på startsiden. Etterpå åpnes Backup-veiviseren.
+
+For Disk i Cloud Secrets holder det med:
+
+```toml
+[galleri.oauth]
+client_id = "....apps.googleusercontent.com"
+client_secret = "..."
+redirect_uri = "https://DIN-APP.streamlit.app/"
+# refresh_token = "..."   # etter første vellykkede Disk-innlogging
+```
+
+Hvis `[galleri.oauth]` mangler, men `[auth]` har samme Web-klient, gjenbruker
+veiviseren de nøklene. Registrer likevel Disk-adressen (`https://DIN-APP.streamlit.app/`)
+i Google Cloud.
 
 Midlertidig åpne appen uten login: `[galleri.auth] require = false`.
 
@@ -174,9 +197,11 @@ Uten Shared Drive faller appen tilbake til **lokalt lager**
 | Import feiler / tomt etter lagring | Primærlager = SA + **Shared Drive**. Aktiver Drive API; sett `galleri.shared_drive_id`; sjekk feilmeldingen øverst i appen |
 | HttpError 403 storage quota (SA) | SA har ikke kvote på Min disk. Opprett Shared Drive, gi SA tilgang, sett `shared_drive_id` i Secrets. Evt. lokal fallback midlertidig |
 | Ingen login-skjerm | Secrets mangler `[galleri.auth]` / `[auth]` — appen viser oppsettsbanner. Legg til passord eller Google-OIDC |
-| Drive OAuth feiler | Sjekk at redirect URI matcher Cloud/lokal URL; at Hanne er testbruker på samtykkeskjermen |
+| Drive OAuth feiler | Sjekk at Disk-redirect er app-roten med skråstrek, ikke `/oauth2callback`; at Hanne er testbruker |
+| Disk lander på startsiden etter Google | Oppdatert app bytter `code` tidlig. Start Disk-innlogging på nytt fra Backup hvis koden er brukt |
 | Mangler refresh_token | Logg inn på nytt med `prompt=consent`, eller kjør `scripts/drive_oauth_connect.py` |
 | Tomt galleri | Sjekk at arket har riktige kolonner og data; at import faktisk lagret rad + Bilde_ID |
 | Google-login feiler / Authlib | `pip install 'streamlit[auth]'` (står i requirements); sjekk at redirect ender med `/oauth2callback` |
+| Google-knapp mangler | Sjekk `client_id`, `client_secret`, `cookie_secret` og `redirect_uri` i `[auth]`. `server_metadata_url` er valgfri. Se feilen i Kunstnerportalen |
 | Feil passord / ingen login | Sjekk `[galleri.auth]` i Cloud Secrets; `require = false` midlertidig ved feilsøking |
 | Bakgrunn huskes ikke i Cloud | Opprett arket `Innstillinger` (Nøkkel/Verdi) i samme Google-regneark |
