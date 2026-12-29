@@ -143,6 +143,15 @@ section.main > div {{
   color: #f3efe6;
 }}
 
+.gu-login-or {{
+  text-align: center;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  font-size: 0.78rem;
+  color: rgba(196, 163, 90, 0.95);
+  margin: 1.1rem 0 0.85rem 0;
+}}
+
 .gu-chip-row {{
   margin: 0.2rem 0 0.35rem 0;
 }}

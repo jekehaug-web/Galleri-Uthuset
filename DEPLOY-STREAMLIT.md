@@ -35,9 +35,27 @@ drive_mode = "oauth"
 
 I Google Cloud: legg Cloud-URL-en som autorisert omdirigerings-URI på OAuth-klienten.
 
+### To ulike dører: Streamlit Cloud og appens egen innlogging
+
+Streamlit Community Cloud kan kreve at du logger inn **hos Streamlit** før appen vises
+(`share.streamlit.io` / app-innlogging). Det er plattformens egen dør,
+atskilt fra appens passord og appens Google-knapp.
+
+Appens egen innlogging ligger i **Kunstnerportalen**:
+passord (`[galleri.auth]`) og/eller Google (`[auth]` + `st.login`).
+Startside, Kunstnere og Galleri er uten den porten.
+
+Hvis den offentlige URL-en stopper på Streamlit-innlogging, er Cloud-appen
+satt som privat. Det er et eget steg før Kunstnerportalens passord- eller Google-valg.
+
 ### Pålogging (passord og/eller Google)
 
 Når minst én metode er satt under secrets, kreves innlogging. Etter login åpnes **Galleri** (eget arkiv) først.
+
+Google-knappen vises bare når **alle** disse feltene finnes i `[auth]`:
+`client_id`, `client_secret`, `cookie_secret`, `redirect_uri`, `server_metadata_url`.
+Uten komplett `[auth]` vises bare passord (hvis passord er satt).
+`[galleri.oauth]` gjelder Drive-backup. Google-pålogging bruker `[auth]`.
 
 **A) Passord** — legg til:
 
