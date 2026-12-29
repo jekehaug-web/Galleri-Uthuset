@@ -71,7 +71,7 @@ def main() -> None:
     da.save_local_config({"drive_mode": "oauth", "connected_email": email or ""})
     if email:
         print(f"Innlogget som: {email}")
-    print("Åpne appen og fullfør mappevalg i veiviseren (fane Backup / Disk).")
+    print("Åpne appen og fullfør mappevalg i veiviseren (fane Disk).")
     if token_data.get("refresh_token"):
         print("\nFor Streamlit Cloud, legg til under [galleri.oauth]:")
         print(f'refresh_token = "{token_data["refresh_token"]}"')

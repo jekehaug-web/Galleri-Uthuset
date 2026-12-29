@@ -1,11 +1,16 @@
-"""App-eiet bildelager med valgfri Drive-backup.
+"""Bildelager for Galleri Uthuset.
 
-Primærlager (varig på Streamlit Cloud): Google Drive via appens
-service account (samme credentials som Sheets). Brukerens egen Disk
-(OAuth) er valgfri *backup*, ikke krav for import.
+Midlertidig primærlager til produksjonsversjonen: kunstnerens egen
+Google Disk via eksisterende OAuth-veiviser (samme kobling som tidligere
+valgfri backup). Når Disk er koblet og en mappe er valgt, lastes nye
+bilder dit.
 
-Lokal fallback: ``.streamlit/media/`` — fungerer lokalt, men er
-**ikke** varig på Streamlit Cloud (ephemeral disk).
+Reserve: lokal ``.streamlit/media/``. Fungerer lokalt, men er **ikke**
+varig på Streamlit Cloud (ephemeral disk).
+
+Service account + Shared Drive beholdes som alternativt app-lager når
+Disk ikke er koblet og ``galleri.shared_drive_id`` er satt. Service
+account har ikke kvote på vanlig Min disk.
 """
 
 from __future__ import annotations
@@ -28,6 +33,23 @@ LOCAL_MEDIA_DIR = da.STREAMLIT_DIR / "media"
 APP_FOLDER_NAME = "Galleri Uthuset – App-lager"
 LOCAL_REF_PREFIX = "local:"
 
+# Eksisterende bildemappe fra kildeoversikt / setup-script — ikke ny ID.
+KNOWN_BILDER_FOLDER_ID = "1jeRkZ9vFOAJs3CtJkdXM3J9hlwQtxudJ"
+KNOWN_BILDER_FOLDER_NAME = "Galleri_Uthuset_Bilder"
+
+DRIVE_NOT_CONNECTED_NO = (
+    "Google Disk er **ikke koblet**. Bilder lagres lokalt som reserve "
+    "(`.streamlit/media/`). Det er greit på denne maskinen, men **ikke varig** "
+    "på Streamlit Cloud. Koble Disk under fanen **Disk** (samme veiviser som før) "
+    "så opplastede bilder ligger på kunstnerens egen Disk til produksjonsversjonen er klar."
+)
+
+DRIVE_MISSING_FOLDER_NO = (
+    "Google-kontoen er innlogget, men ingen Disk-mappe er valgt. "
+    "Velg den eksisterende mappen **Galleri_Uthuset_Bilder** (eller en annen mappe) "
+    "i veiviseren under **Disk**. Inntil da lagres bilder lokalt som reserve."
+)
+
 
 def is_streamlit_cloud() -> bool:
     """True på Streamlit Community Cloud (ephemeral lokal disk)."""
@@ -38,7 +60,7 @@ def is_streamlit_cloud() -> bool:
 
 @dataclass
 class StorageStatus:
-    backend: str  # "service_account_drive" | "local" | "none"
+    backend: str  # "oauth_drive" | "service_account_drive" | "local" | "none"
     folder_id: str | None
     folder_name: str | None
     durable: bool
@@ -47,17 +69,17 @@ class StorageStatus:
     backup_ready: bool = False
     shared_drive_id: str | None = None
     using_shared_drive: bool = False
+    drive_connected: bool = False
 
 
 SA_QUOTA_GUIDANCE_NO = (
     "Service account har **ingen egen Drive-kvote** på vanlig Min disk. "
-    "Johnny må enten:\n"
+    "Til produksjonsversjonen er klar: koble **kunstnerens egen Disk** under fanen **Disk**. "
+    "Alternativt kan Johnny sette opp Shared Drive:\n"
     "1) Opprette en **Shared Drive**, legge til service account-e-posten "
     "(f.eks. Content manager), og sette `galleri.shared_drive_id` "
-    "(evt. `app_storage_folder_id`) i Secrets, **eller**\n"
-    "2) Bruke **OAuth / Backup / Disk** så bilder kopieres til Hannes egen Disk "
-    "(valgfri backup — ikke primærlager uten Shared Drive).\n"
-    "Uten Shared Drive faller appen tilbake til **lokalt lager** "
+    "(evt. `app_storage_folder_id`) i Secrets.\n"
+    "Uten Disk-kobling og uten Shared Drive faller appen tilbake til **lokalt lager** "
     "(`.streamlit/media/` + `verk_local.json`) — ikke varig på Streamlit Cloud."
 )
 
@@ -129,6 +151,100 @@ def resolve_app_folder_id(secrets: Any) -> str | None:
     if folder and mode != "oauth":
         return str(folder)
     return None
+
+
+def resolve_user_drive_folder(secrets: Any, drive_service=None) -> dict[str, str] | None:
+    """Mappe på kunstnerens Disk: veiviser/secrets først, deretter kjent bildemappe."""
+    folder_id = da.resolve_folder_id(secrets)
+    local = da.load_local_config()
+    folder_name = local.get("drive_folder_name") or da._safe_secrets_get(
+        secrets, "galleri", "drive_folder_name"
+    )
+    if folder_id:
+        if drive_service is not None:
+            meta = da.get_folder_meta(drive_service, folder_id)
+            if meta:
+                return meta
+            return None
+        return {"id": str(folder_id), "name": str(folder_name or folder_id)}
+
+    if drive_service is None:
+        return None
+    meta = da.get_folder_meta(drive_service, KNOWN_BILDER_FOLDER_ID)
+    if not meta:
+        return None
+    try:
+        da.save_local_config(
+            {
+                "drive_folder_id": meta["id"],
+                "drive_folder_name": meta["name"],
+                "drive_mode": "oauth",
+            }
+        )
+    except Exception:
+        pass
+    return meta
+
+
+def oauth_drive_ready(secrets: Any) -> bool:
+    return da.resolve_drive_mode(secrets) == "oauth" and bool(da.load_token_dict(secrets))
+
+
+def probe_oauth_storage(secrets: Any, drive_service=None) -> StorageStatus | None:
+    """Primærlager på egen Disk når OAuth er koblet og mappen er tilgjengelig."""
+    if not oauth_drive_ready(secrets):
+        return None
+
+    service = drive_service
+    if service is None:
+        try:
+            service = da.get_drive_service_oauth(secrets)
+        except Exception as err:
+            return StorageStatus(
+                backend="local",
+                folder_id=None,
+                folder_name=str(LOCAL_MEDIA_DIR),
+                durable=False,
+                message=(
+                    "Google Disk-innlogging feilet. Bilder lagres lokalt som reserve. "
+                    "Kjør Disk-veiviseren på nytt."
+                ),
+                detail=str(err),
+                backup_ready=False,
+                drive_connected=False,
+            )
+
+    folder = resolve_user_drive_folder(secrets, service)
+    if not folder:
+        configured = da.resolve_folder_id(secrets)
+        return StorageStatus(
+            backend="local",
+            folder_id=None,
+            folder_name=str(LOCAL_MEDIA_DIR),
+            durable=False,
+            message=DRIVE_MISSING_FOLDER_NO
+            if not configured
+            else (
+                "Fant ikke den valgte Disk-mappen. Sjekk tilgang, eller velg mappe på nytt "
+                "under **Disk**. Bilder lagres lokalt som reserve."
+            ),
+            backup_ready=False,
+            drive_connected=True,
+        )
+
+    return StorageStatus(
+        backend="oauth_drive",
+        folder_id=folder["id"],
+        folder_name=folder.get("name"),
+        durable=True,
+        message=(
+            f"Bilder lagres midlertidig på Google Disk i mappen "
+            f"«{folder.get('name') or folder['id']}» til produksjonsversjonen er klar."
+        ),
+        detail=folder.get("name"),
+        backup_ready=True,
+        drive_connected=True,
+    )
 
 
 def _find_folder_by_name(
@@ -297,143 +413,123 @@ def resolve_display_image(bilde_id: object) -> tuple[str, Any]:
     return "url", drive_thumbnail_url(text)
 
 
-def probe_storage(secrets: Any) -> StorageStatus:
-    """Avgjør hvilket lager som kan brukes uten å kreve bruker-OAuth."""
-    backup_ready = da.resolve_drive_mode(secrets) == "oauth" and bool(
-        da.load_token_dict(secrets)
-    )
-    shared_drive_id = resolve_shared_drive_id(secrets)
-
-    if service_account_configured(secrets):
-        try:
-            service = da.get_drive_service_sa(secrets)
-            folder = ensure_app_folder(service, secrets)
-            using_shared = bool(shared_drive_id)
-            if using_shared:
-                msg = (
-                    "Bilder lagres i Shared Drive via service account. "
-                    "Hannes egen Disk er valgfri backup (Backup / Disk)."
-                )
-            else:
-                msg = (
-                    "Bilder lagres via service account. "
-                    "**Anbefalt:** sett `galleri.shared_drive_id` — SA har ikke kvote på Min disk. "
-                    "Hannes egen Disk er valgfri backup."
-                )
-            return StorageStatus(
-                backend="service_account_drive",
-                folder_id=folder["id"],
-                folder_name=folder.get("name"),
-                durable=True,
-                message=msg,
-                detail=folder.get("name"),
-                backup_ready=backup_ready,
-                shared_drive_id=shared_drive_id,
-                using_shared_drive=using_shared,
-            )
-        except Exception as err:
-            detail = str(err)
-            quota = is_sa_storage_quota_error(err)
-            if is_streamlit_cloud() and not quota:
-                return StorageStatus(
-                    backend="none",
-                    folder_id=None,
-                    folder_name=None,
-                    durable=False,
-                    message=(
-                        "App-lager (service account → Drive) feilet. "
-                        "Import er stoppet — lokal disk er ikke varig på Streamlit Cloud. "
-                        "Aktiver Drive API, og sett `galleri.shared_drive_id` "
-                        "(Shared Drive) + evt. `app_storage_folder_id`."
-                    ),
-                    detail=detail,
-                    backup_ready=backup_ready,
-                    shared_drive_id=shared_drive_id,
-                )
-            # Kvotefeil / lokal kjøring: fall tilbake til lokal disk
-            message = (
-                f"Drive-opplasting via service account feilet"
-                f"{' (SA-kvote / mangler Shared Drive)' if quota else ''}. "
-                f"Bruker midlertidig lokalt lager. {SA_QUOTA_GUIDANCE_NO}"
-            )
-            return StorageStatus(
-                backend="local",
-                folder_id=None,
-                folder_name=str(LOCAL_MEDIA_DIR),
-                durable=False,
-                message=message,
-                detail=detail,
-                backup_ready=backup_ready,
-                shared_drive_id=shared_drive_id,
-            )
-
-    if is_streamlit_cloud():
-        return StorageStatus(
-            backend="none",
-            folder_id=None,
-            folder_name=None,
-            durable=False,
-            message=(
-                "Mangler service account i Secrets (`[connections.gsheets]`). "
-                "Uten den kan ikke appen lagre bilder varig på Streamlit Cloud. "
-                "Hannes egen Disk (OAuth) er valgfri backup — ikke primærlager."
-            ),
-            backup_ready=backup_ready,
-        )
-
-    # Lokal utvikling uten SA
+def _local_fallback_status(
+    secrets: Any,
+    *,
+    message: str,
+    detail: str | None = None,
+    drive_connected: bool = False,
+) -> StorageStatus:
     return StorageStatus(
         backend="local",
         folder_id=None,
         folder_name=str(LOCAL_MEDIA_DIR),
         durable=False,
-        message=(
-            "Ingen service account i secrets — bilder lagres lokalt under "
-            "`.streamlit/media/`. For Streamlit Cloud: sett `[connections.gsheets]`."
-        ),
-        backup_ready=backup_ready,
+        message=message,
+        detail=detail,
+        backup_ready=False,
+        shared_drive_id=resolve_shared_drive_id(secrets),
+        drive_connected=drive_connected,
     )
+
+
+def probe_storage(secrets: Any, user_drive_service=None) -> StorageStatus:
+    """Avgjør lager: egen Disk først, deretter Shared Drive, ellers lokalt."""
+    oauth_status = probe_oauth_storage(secrets, user_drive_service)
+    if oauth_status is not None:
+        return oauth_status
+
+    shared_drive_id = resolve_shared_drive_id(secrets)
+
+    # Shared Drive + service account: behold eksisterende app-lager når Disk ikke er koblet.
+    if service_account_configured(secrets) and shared_drive_id:
+        try:
+            service = da.get_drive_service_sa(secrets)
+            folder = ensure_app_folder(service, secrets)
+            return StorageStatus(
+                backend="service_account_drive",
+                folder_id=folder["id"],
+                folder_name=folder.get("name"),
+                durable=True,
+                message=(
+                    "Google Disk er ikke koblet. Bilder lagres i Shared Drive via "
+                    "service account. Koble egen Disk under **Disk** for midlertidig "
+                    "lagring på kunstnerens Disk."
+                ),
+                detail=folder.get("name"),
+                backup_ready=False,
+                shared_drive_id=shared_drive_id,
+                using_shared_drive=True,
+                drive_connected=False,
+            )
+        except Exception as err:
+            return _local_fallback_status(
+                secrets,
+                message=(
+                    f"{DRIVE_NOT_CONNECTED_NO} Shared Drive-lager feilet også."
+                ),
+                detail=str(err),
+            )
+
+    if is_streamlit_cloud():
+        return _local_fallback_status(
+            secrets,
+            message=(
+                f"{DRIVE_NOT_CONNECTED_NO} "
+                "På Streamlit Cloud forsvinner lokale filer ved omstart — koble Disk."
+            ),
+        )
+
+    return _local_fallback_status(secrets, message=DRIVE_NOT_CONNECTED_NO)
 
 
 class ImageStore:
     """Kjørende lager for én app-sesjon."""
 
-    def __init__(self, secrets: Any, backup_drive_service=None):
+    def __init__(
+        self,
+        secrets: Any,
+        backup_drive_service=None,
+        user_drive_service=None,
+    ):
         self.secrets = secrets
+        self.user_drive_service = user_drive_service or backup_drive_service
         self.backup_drive_service = backup_drive_service
-        self.status = probe_storage(secrets)
+        self.status = probe_storage(secrets, self.user_drive_service)
         self._sa_service = None
-        if self.status.backend == "service_account_drive":
+        self._oauth_service = None
+
+        if self.status.backend == "oauth_drive":
+            self._oauth_service = self.user_drive_service
+            if self._oauth_service is None:
+                try:
+                    self._oauth_service = da.get_drive_service_oauth(secrets)
+                except Exception as err:
+                    self.status = _local_fallback_status(
+                        secrets,
+                        message=(
+                            "Kunne ikke starte Google Disk. "
+                            "Bilder lagres lokalt som reserve."
+                        ),
+                        detail=str(err),
+                    )
+        elif self.status.backend == "service_account_drive":
             try:
                 self._sa_service = da.get_drive_service_sa(secrets)
             except Exception as err:
-                if is_streamlit_cloud():
-                    self.status = StorageStatus(
-                        backend="none",
-                        folder_id=None,
-                        folder_name=None,
-                        durable=False,
-                        message=(
-                            "Kunne ikke starte app-Drive (service account). "
-                            "Import er stoppet på Streamlit Cloud."
-                        ),
-                        detail=str(err),
-                        backup_ready=self.status.backup_ready,
-                    )
-                else:
-                    self.status = StorageStatus(
-                        backend="local",
-                        folder_id=None,
-                        folder_name=str(LOCAL_MEDIA_DIR),
-                        durable=False,
-                        message="Kunne ikke starte app-Drive; faller tilbake til lokalt lager.",
-                        detail=str(err),
-                        backup_ready=self.status.backup_ready,
-                    )
+                self.status = _local_fallback_status(
+                    secrets,
+                    message="Kunne ikke starte app-Drive; faller tilbake til lokalt lager.",
+                    detail=str(err),
+                )
 
     @property
     def ready(self) -> bool:
-        return self.status.backend in ("service_account_drive", "local")
+        return self.status.backend in (
+            "oauth_drive",
+            "service_account_drive",
+            "local",
+        )
 
     def _fallback_local_after_quota(self, err: BaseException) -> None:
         shared = resolve_shared_drive_id(self.secrets)
@@ -447,9 +543,21 @@ class ImageStore:
                 f"Lagrer lokalt i stedet. {SA_QUOTA_GUIDANCE_NO}"
             ),
             detail=str(err),
-            backup_ready=self.status.backup_ready,
+            backup_ready=False,
             shared_drive_id=shared,
             using_shared_drive=False,
+            drive_connected=self.status.drive_connected,
+        )
+
+    def _fallback_local_after_oauth(self, err: BaseException) -> None:
+        self.status = _local_fallback_status(
+            self.secrets,
+            message=(
+                "Opplasting til Google Disk feilet. Bildet er lagret lokalt som reserve. "
+                "Sjekk Disk-koblingen under fanen **Disk**."
+            ),
+            detail=str(err),
+            drive_connected=True,
         )
 
     def store(
@@ -464,7 +572,40 @@ class ImageStore:
             raise ValueError("Tom bildedata.")
 
         bilde_id: str
-        if self.status.backend == "service_account_drive" and self._sa_service:
+        if self.status.backend == "oauth_drive" and self._oauth_service:
+            folder_id = self.status.folder_id
+            if not folder_id:
+                folder = resolve_user_drive_folder(self.secrets, self._oauth_service)
+                if folder:
+                    self.status.folder_id = folder["id"]
+                    self.status.folder_name = folder.get("name")
+                    folder_id = folder["id"]
+            if folder_id:
+                try:
+                    bilde_id = upload_to_drive(
+                        self._oauth_service,
+                        folder_id,
+                        data,
+                        filename,
+                        mimetype=mimetype,
+                        make_public=True,
+                        supports_all_drives=True,
+                    )
+                    try:
+                        da.mark_backup_now()
+                    except Exception:
+                        pass
+                except Exception as err:
+                    self._fallback_local_after_oauth(err)
+                    bilde_id = save_local(data, filename)
+            else:
+                self.status = _local_fallback_status(
+                    self.secrets,
+                    message=DRIVE_MISSING_FOLDER_NO,
+                    drive_connected=True,
+                )
+                bilde_id = save_local(data, filename)
+        elif self.status.backend == "service_account_drive" and self._sa_service:
             folder_id = self.status.folder_id
             if not folder_id:
                 try:
@@ -501,13 +642,16 @@ class ImageStore:
         else:
             raise RuntimeError(
                 "Ingen bildelagring tilgjengelig. "
-                "Sett `galleri.shared_drive_id` (Shared Drive) + `[connections.gsheets]`, "
-                "eller kjør lokalt med skrivetilgang til `.streamlit/media/`.\n\n"
-                + SA_QUOTA_GUIDANCE_NO
+                "Koble Google Disk under fanen **Disk**, eller kjør lokalt "
+                "med skrivetilgang til `.streamlit/media/`.\n\n"
+                + DRIVE_NOT_CONNECTED_NO
             )
 
-        # Valgfri backup til brukerens egen Disk
-        if self.backup_drive_service is not None:
+        # Når egen Disk allerede er primærlager, ikke last opp samme fil to ganger.
+        if (
+            self.status.backend != "oauth_drive"
+            and self.backup_drive_service is not None
+        ):
             backup_folder = da.resolve_folder_id(self.secrets)
             if backup_folder:
                 try:

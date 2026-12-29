@@ -37,7 +37,7 @@ def apply_pending_top_menu() -> None:
 
 
 def get_backup_folder_id() -> str | None:
-    """Mappe på Hannes egen Disk (valgfri backup) — ikke primærlager."""
+    """Mappe på kunstnerens egen Disk (midlertidig bildelager)."""
     return da.resolve_folder_id(st.secrets)
 
 
@@ -96,8 +96,8 @@ def _cached_drive(mode: str, folder_key: str):
 
 def obtain_user_drive():
     """
-    Hent *brukerens* Drive (OAuth) for valgfri backup.
-    Primærlager går via image_store (service account), ikke hit.
+    Hent *brukerens* Drive (OAuth) for midlertidig bildelager.
+    image_store bruker denne koblingen når Disk er klar.
     """
     mode = da.resolve_drive_mode(st.secrets)
     if mode != "oauth":
@@ -281,7 +281,11 @@ def render_artist_workspace(
             if sheets_error:
                 st.code(sheets_error)
     status = da.connection_status(st.secrets)
-    with st.expander("Valgfri backup til egen Disk", expanded=False):
+    if storage_status.backend == "oauth_drive":
+        st.success(storage_status.message)
+    elif storage_status.backend == "local":
+        st.warning(storage_status.message)
+    with st.expander("Google Disk for bilder", expanded=storage_status.backend != "oauth_drive"):
         wizard_drive.render_connection_banner()
 
     df = hent_data(conn, f"kunstner:{artist.get('id') or ''}")
@@ -291,7 +295,7 @@ def render_artist_workspace(
             "Registrer verk",
             "Mitt galleri",
             "Oversikt",
-            "Backup",
+            "Disk",
             "Innstillinger",
         ]
     )
@@ -309,14 +313,18 @@ def render_artist_workspace(
         st.subheader("Registrer nytt kunstverk")
         if store is None or not store.ready:
             st.error(
-                "Bildelager er ikke klart. Sjekk at `[connections.gsheets]` "
-                "(service account) ligger i Streamlit Secrets, eller kjør lokalt "
-                "så bilder kan lagres under `.streamlit/media/`."
+                "Bildelager er ikke klart. Koble Google Disk under fanen **Disk**, "
+                "eller kjør lokalt så bilder kan lagres under `.streamlit/media/`."
             )
+        elif store.status.backend == "oauth_drive":
+            st.caption(store.status.message)
         elif store.status.backend == "local":
-            st.caption("Bilder lagres lokalt inntil sky-lager er klart.")
+            st.warning(
+                "Google Disk er ikke koblet. Bilder lagres lokalt som reserve. "
+                "Åpne fanen **Disk** for å koble kunstnerens egen Disk."
+            )
         else:
-            st.caption("Bilder lagres i appens sky-lager. Egen Disk er valgfri backup.")
+            st.caption(store.status.message)
 
         with st.form("hoved_skjema", clear_on_submit=True):
             col1, col2 = st.columns(2)
@@ -399,7 +407,14 @@ def render_artist_workspace(
                             oppdatert = schema.ensure_schema(pd.concat([df, ny_rad], ignore_index=True))
                             conn.update(data=oppdatert[schema.SCHEMA_COLUMNS])
                             hent_data.clear()
-                            where = "i skyen" if sheets_ok else "lokalt"
+                            if store.status.backend == "oauth_drive":
+                                where = "på Google Disk"
+                            elif store.status.backend == "service_account_drive":
+                                where = "i sky-lager"
+                            else:
+                                where = "lokalt (Disk ikke koblet)"
+                            if not sheets_ok:
+                                where += ", verkdata lokalt"
                             st.success(f"«{tittel}» er lagret ({where}).")
                     except Exception as err:
                         st.error(f"Kunne ikke lagre: {err}")
@@ -417,20 +432,26 @@ def render_artist_workspace(
             st.dataframe(df, use_container_width=True)
 
     with tab_backup:
-        st.info(
-            f"App-lager nå: **{storage_status.backend}**"
-            + (f" · mappe «{storage_status.folder_name}»" if storage_status.folder_name else "")
-            + (" · varig" if storage_status.durable else " · ikke Cloud-varig")
+        st.subheader("Google Disk")
+        if storage_status.backend == "oauth_drive":
+            st.success(storage_status.message)
+        elif storage_status.backend == "local":
+            st.warning(storage_status.message)
+        else:
+            st.info(storage_status.message)
+        st.caption(
+            "Til produksjonsversjonen er klar, er kunstnerens egen Disk det midlertidige bildelageret. "
+            "Metadata ligger fortsatt i Google Sheets når det er koblet."
         )
         show = st.session_state.get("show_wizard", True)
         if not status.get("using_own_drive"):
             show = True
-        toggle = st.toggle("Vis veiviser for egen Disk (backup)", value=show)
+        toggle = st.toggle("Vis veiviser for Google Disk", value=show)
         st.session_state["show_wizard"] = toggle
         if toggle:
             wizard_drive.render_wizard()
         elif drive_service is not None and backup_folder_id:
-            if st.button("Oppdater «sist sikkerhetskopiert» nå"):
+            if st.button("Oppdater «sist lagret på Disk» nå"):
                 stamp = da.mark_backup_now()
                 st.success(f"Markert: {stamp}")
                 st.rerun()
@@ -440,14 +461,16 @@ def render_artist_workspace(
             secrets=st.secrets,
             conn=conn,
             df=df,
-            drive_service=drive_service or (store._sa_service if store else None),
+            drive_service=drive_service
+            or (store._oauth_service if store else None)
+            or (store._sa_service if store else None),
             folder_id=backup_folder_id or (storage_status.folder_id or ""),
         )
 
 
 sheets_ok = True
 sheets_error: str | None = None
-drive_service = None  # bruker-OAuth (backup)
+drive_service = None  # bruker-OAuth (midlertidig Disk-lager)
 drive_mode = "none"
 backup_folder_id = get_backup_folder_id()
 conn = None
@@ -472,7 +495,7 @@ if sheets_ok and not image_store.service_account_configured(st.secrets):
 status = da.connection_status(st.secrets)
 drive_mode = status["mode"]
 
-# Valgfri bruker-Drive (backup) — feil her skal ikke blokkere import
+# Bruker-Drive (OAuth) — feil her skal ikke blokkere import; da brukes lokalt lager
 try:
     if status.get("mode") == "oauth" or status.get("token_present"):
         drive_service, drive_mode = obtain_user_drive()
@@ -480,8 +503,12 @@ except Exception:
     drive_service = None
     drive_mode = "none"
 
-# Primærlager: app-eiet (SA Drive) — krever ikke Hannes OAuth
-store = image_store.ImageStore(st.secrets, backup_drive_service=drive_service)
+# Midlertidig primærlager: egen Disk når koblet, ellers Shared Drive eller lokalt
+store = image_store.ImageStore(
+    st.secrets,
+    backup_drive_service=drive_service,
+    user_drive_service=drive_service,
+)
 storage_status = store.status
 
 # Bakgrunn fra innstillinger (før meny) + kunstnervennlig base-tema
@@ -511,12 +538,20 @@ portal_locked = (
     and auth_gate.auth_required(st.secrets)
     and not auth_gate.is_authenticated(st.secrets)
 )
-if (not portal_locked) and (
-    storage_status.backend not in {"service_account_drive", "local"}
-    or (storage_status.backend == "local" and menu == "Kunstnerportal")
-):
-    with st.expander("Teknisk status (lagring)", expanded=storage_status.backend not in {"service_account_drive", "local"}):
-        if storage_status.backend == "service_account_drive":
+if (not portal_locked) and storage_status.backend not in {
+    "oauth_drive",
+    "service_account_drive",
+    "local",
+}:
+    with st.expander(
+        "Teknisk status (lagring)",
+        expanded=storage_status.backend not in {"oauth_drive", "service_account_drive", "local"},
+    ):
+        if storage_status.backend == "oauth_drive":
+            st.caption(
+                f"Bildelager: Google Disk «{storage_status.folder_name or storage_status.folder_id}»."
+            )
+        elif storage_status.backend == "service_account_drive":
             where = "Shared Drive" if storage_status.using_shared_drive else "Drive-mappe"
             st.caption(
                 f"Bildelager: {where} «{storage_status.folder_name or storage_status.folder_id}»."
@@ -527,7 +562,7 @@ if (not portal_locked) and (
                 st.caption(storage_status.detail)
         else:
             st.error(storage_status.message)
-            st.markdown(image_store.SA_QUOTA_GUIDANCE_NO)
+            st.markdown(image_store.DRIVE_NOT_CONNECTED_NO)
 
 if menu == "Startside":
     render_startside(df)
