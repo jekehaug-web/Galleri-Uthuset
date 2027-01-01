@@ -8,6 +8,10 @@ Streamlit-app for verk, salg og statistikk — Google Sheets for metadata, Googl
 
 Se [MOBIL.md](MOBIL.md) og [DEPLOY-STREAMLIT.md](DEPLOY-STREAMLIT.md).
 
+## Cline
+
+Cline kan brukes som tillegg i Cursor eller VS Code. Se [CLINE.md](CLINE.md).
+
 ## Lokal kjøring
 
 ```bash
