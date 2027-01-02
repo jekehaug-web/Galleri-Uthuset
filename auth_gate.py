@@ -16,9 +16,22 @@ SESSION_AUTH_KEY = "galleri_authenticated"
 SESSION_METHOD_KEY = "galleri_auth_method"
 SESSION_LABEL_KEY = "galleri_auth_label"
 
+GOOGLE_OIDC_METADATA_URL = da.GOOGLE_OIDC_METADATA_URL
+
 
 def _safe_get(secrets: Any, *keys: str, default: Any = None) -> Any:
     return da._safe_secrets_get(secrets, *keys, default=default)
+
+
+def _plain_mapping(value: Any) -> Any:
+    if hasattr(value, "to_dict"):
+        try:
+            value = value.to_dict()
+        except Exception:
+            pass
+    if isinstance(value, dict):
+        return {str(k): _plain_mapping(v) for k, v in value.items()}
+    return value
 
 
 def password_configured(secrets: Any) -> bool:
@@ -27,19 +40,153 @@ def password_configured(secrets: Any) -> bool:
     return bool(pwd) or bool(pwd_hash)
 
 
-def google_auth_configured(secrets: Any) -> bool:
-    """True når Streamlit [auth] har det som trengs for st.login()."""
+def _google_client_fields(secrets: Any) -> dict[str, Any]:
     client_id = _safe_get(secrets, "auth", "client_id")
     client_secret = _safe_get(secrets, "auth", "client_secret")
-    cookie = _safe_get(secrets, "auth", "cookie_secret")
-    meta = _safe_get(secrets, "auth", "server_metadata_url")
-    # Navngitt provider [auth.google]
+    named = False
     if not client_id:
         client_id = _safe_get(secrets, "auth", "google", "client_id")
         client_secret = _safe_get(secrets, "auth", "google", "client_secret")
-        meta = meta or _safe_get(secrets, "auth", "google", "server_metadata_url")
+        named = bool(client_id)
+    cookie = _safe_get(secrets, "auth", "cookie_secret")
     redirect = _safe_get(secrets, "auth", "redirect_uri")
-    return bool(client_id and client_secret and cookie and redirect and meta)
+    meta = _safe_get(secrets, "auth", "server_metadata_url")
+    if not meta:
+        meta = _safe_get(secrets, "auth", "google", "server_metadata_url")
+    return {
+        "client_id": client_id,
+        "client_secret": client_secret,
+        "cookie_secret": cookie,
+        "redirect_uri": redirect,
+        "server_metadata_url": meta,
+        "named_google": named,
+    }
+
+
+def google_server_metadata_url(secrets: Any) -> str | None:
+    fields = _google_client_fields(secrets)
+    meta = fields.get("server_metadata_url")
+    if meta:
+        return str(meta).strip()
+    if fields.get("client_id"):
+        return GOOGLE_OIDC_METADATA_URL
+    return None
+
+
+def google_redirect_uri_ok(redirect: Any) -> bool:
+    if not redirect:
+        return False
+    text = str(redirect).strip().rstrip("/")
+    return text.endswith("/oauth2callback")
+
+
+def google_auth_attempted(secrets: Any) -> bool:
+    """True når Johnny har begynt å sette opp [auth], selv om noe mangler."""
+    fields = _google_client_fields(secrets)
+    return any(
+        fields.get(key)
+        for key in (
+            "client_id",
+            "client_secret",
+            "cookie_secret",
+            "redirect_uri",
+            "server_metadata_url",
+        )
+    ) or bool(_safe_get(secrets, "auth", "google", "client_id"))
+
+
+def google_auth_missing_fields(secrets: Any) -> list[str]:
+    fields = _google_client_fields(secrets)
+    missing: list[str] = []
+    if not fields.get("client_id"):
+        missing.append("client_id")
+    if not fields.get("client_secret"):
+        missing.append("client_secret")
+    if not fields.get("cookie_secret"):
+        missing.append("cookie_secret")
+    if not fields.get("redirect_uri"):
+        missing.append("redirect_uri")
+    elif not google_redirect_uri_ok(fields.get("redirect_uri")):
+        missing.append("redirect_uri (må ende med /oauth2callback)")
+    return missing
+
+
+def google_auth_configured(secrets: Any) -> bool:
+    """True når Streamlit [auth] har det som trengs for st.login()."""
+    if not google_auth_attempted(secrets):
+        return False
+    return not google_auth_missing_fields(secrets)
+
+
+def google_auth_setup_error(secrets: Any) -> str | None:
+    """Norsk forklaring når Google ser ut til å være påbegynt, men ikke klar."""
+    if not google_auth_attempted(secrets):
+        return None
+    missing = google_auth_missing_fields(secrets)
+    if not missing:
+        redirect = _google_client_fields(secrets).get("redirect_uri")
+        if redirect and not google_redirect_uri_ok(redirect):
+            return (
+                "Google-pålogging er påbegynt, men `redirect_uri` under `[auth]` "
+                "må ende med `/oauth2callback` (ikke app-roten som Disk bruker)."
+            )
+        return None
+    listed = ", ".join(f"`{item}`" for item in missing)
+    return (
+        "Google-pålogging er påbegynt i secrets, men knappen kan ikke vises ennå. "
+        f"Mangler: {listed}. "
+        "`server_metadata_url` kan utelates — appen bruker Googles faste adresse. "
+        "Disk-nøkler under `[galleri.oauth]` slår ikke på app-innlogging."
+    )
+
+
+def google_login_provider(secrets: Any) -> str | None:
+    if _safe_get(secrets, "auth", "google", "client_id"):
+        return "google"
+    return None
+
+
+def ensure_google_oidc_defaults() -> None:
+    """
+    Streamlit krever server_metadata_url ved st.login.
+    Hvis [auth] ellers er satt for Google, fyll inn Googles faste URL i minnet.
+    """
+    try:
+        from streamlit.runtime.secrets import secrets_singleton
+    except Exception:
+        return
+    try:
+        if not secrets_singleton.load_if_toml_exists():
+            return
+        auth_section = secrets_singleton.get("auth")
+    except Exception:
+        return
+    if not auth_section:
+        return
+    auth_plain = _plain_mapping(auth_section)
+    if not isinstance(auth_plain, dict):
+        return
+    changed = False
+    has_default_client = bool(auth_plain.get("client_id") and auth_plain.get("client_secret"))
+    if has_default_client and not auth_plain.get("server_metadata_url"):
+        auth_plain["server_metadata_url"] = GOOGLE_OIDC_METADATA_URL
+        changed = True
+    google_section = auth_plain.get("google")
+    if isinstance(google_section, dict):
+        if (
+            google_section.get("client_id")
+            and google_section.get("client_secret")
+            and not google_section.get("server_metadata_url")
+        ):
+            google_section["server_metadata_url"] = GOOGLE_OIDC_METADATA_URL
+            auth_plain["google"] = google_section
+            changed = True
+    if not changed:
+        return
+    try:
+        secrets_singleton.merge_programmatic_secrets({"auth": auth_plain})
+    except Exception:
+        pass
 
 
 def auth_required(secrets: Any) -> bool:
@@ -133,8 +280,15 @@ def render_user_chip() -> None:
             logout()
 
 
+def render_google_setup_error(secrets: Any) -> None:
+    message = google_auth_setup_error(secrets)
+    if message:
+        st.error(message)
+
+
 def render_auth_setup_banner(secrets: Any) -> None:
     """Synlig melding når pålogging ikke er aktiv (ikke blank/«ødelagt»)."""
+    render_google_setup_error(secrets)
     if auth_required(secrets):
         return
     explicit = _safe_get(secrets, "galleri", "auth", "require")
@@ -162,7 +316,7 @@ password = "et-sterkt-passord"
 ```
 
 Google-pålogging krever en egen `[auth]`-blokk (Streamlit OIDC).
-Drive-backup bruker `[galleri.oauth]`.
+Google Disk bruker `[galleri.oauth]`.
 Se **DEPLOY-STREAMLIT.md**.
             """
         )
@@ -201,6 +355,7 @@ def render_login_gate(secrets: Any) -> bool:
 
     has_pwd = password_configured(secrets)
     has_google = google_auth_configured(secrets)
+    google_error = google_auth_setup_error(secrets)
 
     if has_pwd and has_google:
         lede = "Dette er ditt private bildearkiv. Logg inn med passord eller med Google-konto."
@@ -212,11 +367,14 @@ def render_login_gate(secrets: Any) -> bool:
     ui_theme.render_brand_hero(lede=lede)
     st.markdown('<div class="gu-section-label">Logg inn</div>', unsafe_allow_html=True)
 
+    if google_error:
+        st.error(google_error)
+
     if not has_pwd and not has_google:
         st.warning("Pålogging er markert som påkrevd, men ingen metode er konfigurert.")
         st.info(
             "Sett `[galleri.auth] password` og/eller Streamlit `[auth]` "
-            "(Google) i secrets. Drive-backup bruker `[galleri.oauth]`. "
+            "(Google) i secrets. Google Disk bruker `[galleri.oauth]`. "
             "Se DEPLOY-STREAMLIT.md."
         )
         st.stop()
@@ -246,10 +404,8 @@ def render_login_gate(secrets: Any) -> bool:
 
     if has_google:
         st.write("Fortsett med Google-kontoen som hører til arkivet.")
-        # Navngitt provider hvis [auth.google] finnes
-        provider = None
-        if _safe_get(secrets, "auth", "google", "client_id"):
-            provider = "google"
+        ensure_google_oidc_defaults()
+        provider = google_login_provider(secrets)
         google_kwargs: dict[str, Any] = {
             "type": "primary" if not has_pwd else "secondary",
             "use_container_width": True,

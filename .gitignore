@@ -1,6 +1,7 @@
 .streamlit/secrets.toml
 .streamlit/secrets-for-streamlit-cloud.toml
 .streamlit/drive_token.json
+.streamlit/drive_oauth_pending.json
 .streamlit/galleri_local.toml
 .streamlit/verk_local.json
 .streamlit/kunstnere_local.json

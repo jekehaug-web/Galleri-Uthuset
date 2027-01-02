@@ -2,27 +2,24 @@
 
 from __future__ import annotations
 
-import secrets as pysecrets
-
 import streamlit as st
 
 import drive_auth as da
 import image_store
 
+DRIVE_CALLBACK_RESULT_KEY = "drive_oauth_callback_result"
+
 
 def _default_redirect_uri() -> str:
-    """Beste gjetning for OAuth redirect (lokal Streamlit eller Cloud-URL fra secrets)."""
-    configured = None
+    """Beste gjetning for Disk-OAuth redirect. Aldri /oauth2callback."""
     try:
-        configured = st.secrets["galleri"]["oauth"]["redirect_uri"]
-    except Exception:
-        try:
-            configured = st.secrets["oauth"]["redirect_uri"]
-        except Exception:
-            configured = None
-    if configured:
-        return str(configured).rstrip("/") + "/"
-    return "http://localhost:8501/"
+        return da.resolve_drive_redirect_uri(
+            st.secrets,
+            session_value=st.session_state.get("oauth_redirect_uri"),
+            local_value=da.load_local_config().get("oauth_redirect_uri"),
+        )
+    except ValueError:
+        return da.DEFAULT_DRIVE_REDIRECT_URI
 
 
 def _append_oauth_to_secrets_toml(
@@ -73,52 +70,79 @@ def _append_oauth_to_secrets_toml(
     return str(path)
 
 
-def _handle_oauth_callback() -> bool:
-    """Om URL har ?code=...: bytt til token. Returnerer True hvis håndtert."""
-    params = st.query_params
-    code = params.get("code")
-    if not code:
-        return False
-    if st.session_state.get("_oauth_code_handled") == code:
-        return True
+def handle_oauth_callback_early() -> None:
+    """
+    Bytt Disk-OAuth `code` mot token uansett hvilken side Google lander på.
+    Må kjøre før meny og før Kunstnerportal-faner.
+    """
+    query = st.query_params
+    pending = da.load_pending_oauth()
+    if not da.is_drive_oauth_callback(query, pending=pending):
+        return
 
-    client = da.oauth_client_from_secrets(st.secrets)
-    if not client:
-        st.error("Fant client_id/secret i secrets før callback kunne fullføres.")
-        return True
-
-    redirect_uri = st.session_state.get("oauth_redirect_uri") or _default_redirect_uri()
-    try:
-        flow = da.build_oauth_flow(client, redirect_uri)
-        creds = da.exchange_code(flow, code)
-        token_data = da.credentials_to_token_dict(creds, client)
-        if not token_data.get("refresh_token"):
-            st.warning(
-                "Google ga ikke refresh_token. Prøv igjen og sørg for at "
-                "«prompt=consent» brukes (veiviseren gjør dette), eller fjern "
-                "app-tilgangen under Google-konto → Sikkerhet → Tredjepartsapper."
-            )
-        da.save_token_dict(token_data)
-        service, _ = da.get_drive_service(st.secrets, prefer="oauth")
-        email = da.get_user_email(service)
-        da.save_local_config(
-            {
-                "drive_mode": "oauth",
-                "connected_email": email or "",
-            }
-        )
-        st.session_state["_oauth_code_handled"] = code
-        st.session_state["wizard_step"] = 5
-        # Rydd URL
+    code = da.query_value(query, "code")
+    if code and st.session_state.get("_oauth_code_handled") == code:
         try:
             st.query_params.clear()
         except Exception:
             pass
-        st.success(f"Google-konto koblet{f' ({email})' if email else ''}. Velg mappe i neste steg.")
-        st.rerun()
-    except Exception as err:
-        st.error(f"Kunne ikke fullføre innlogging: {err}")
-    return True
+        return
+
+    result = da.complete_drive_oauth_callback(
+        secrets=st.secrets,
+        query=query,
+        pending=pending,
+        session_redirect=st.session_state.get("oauth_redirect_uri"),
+        local_redirect=da.load_local_config().get("oauth_redirect_uri"),
+    )
+    if not result.get("handled"):
+        return
+
+    if code:
+        st.session_state["_oauth_code_handled"] = code
+    st.session_state[DRIVE_CALLBACK_RESULT_KEY] = result
+    st.session_state["show_wizard"] = True
+    st.session_state["wizard_step"] = 5 if result.get("ok") else 4
+    st.session_state["drive_open_disk_tab"] = True
+    st.session_state["pending_top_menu"] = "Kunstnerportal"
+    try:
+        st.query_params.clear()
+    except Exception:
+        pass
+    st.rerun()
+
+
+def render_drive_callback_banner() -> None:
+    result = st.session_state.get(DRIVE_CALLBACK_RESULT_KEY)
+    if not result:
+        return
+    if result.get("ok"):
+        email = result.get("email")
+        who = f" ({email})" if email else ""
+        st.success(
+            f"Google Disk er koblet{who}. "
+            "Åpne fanen **Disk** i Kunstnerportalen for å velge mappe om det trengs."
+        )
+    elif result.get("error"):
+        st.error(result["error"])
+
+
+def _handle_oauth_callback() -> bool:
+    """Beholdt for veiviseren: callback er allerede håndtert tidlig i appen."""
+    result = st.session_state.get(DRIVE_CALLBACK_RESULT_KEY)
+    if not result:
+        return False
+    if result.get("ok"):
+        email = result.get("email")
+        st.success(
+            f"Google-konto koblet{f' ({email})' if email else ''}. "
+            "Velg mappe i neste steg."
+        )
+        return True
+    if result.get("error"):
+        st.error(result["error"])
+        return True
+    return False
 
 
 def render_connection_banner() -> dict:
@@ -149,9 +173,7 @@ def render_connection_banner() -> dict:
 
 
 def render_wizard() -> None:
-    if "_oauth_callback_checked" not in st.session_state:
-        st.session_state["_oauth_callback_checked"] = True
-        _handle_oauth_callback()
+    _handle_oauth_callback()
 
     step = int(st.session_state.get("wizard_step", 1))
     st.subheader("Veiviser: Lagre bilder på din Google Disk")
@@ -234,9 +256,13 @@ Gjør dette én gang. Bruk gjerne Google-kontoen som eier galleriet.
 4. **Opprett OAuth-klient:** *APIer og tjenester → Legitimasjon → Opprett legitimasjon → OAuth-klient-ID*
    - App-type: **Nettapplikasjon**
    - Navn: `Galleri Uthuset Streamlit`
-   - Autoriserte omdirigerings-URI-er:
+   - Autoriserte omdirigerings-URI-er for **Disk**:
      - Lokalt: `http://localhost:8501/`
      - Streamlit Cloud (etter deploy): `https://DIN-APP.streamlit.app/`
+   - Hvis samme klient også brukes til **Google-pålogging**, legg i tillegg inn:
+     - `http://localhost:8501/oauth2callback`
+     - `https://DIN-APP.streamlit.app/oauth2callback`
+   - Ikke bruk `/oauth2callback` som Disk-adresse.
 5. Kopier **Klient-ID** og **Klienthemmelighet** til neste steg.
 
 Når Disk er koblet, trenger bildelagringen ikke service account.
@@ -249,9 +275,21 @@ Sheets kan fortsatt bruke den eksisterende service account.
 def _step_secrets() -> None:
     st.markdown("### Legg inn OAuth-nøkler")
     existing = da.oauth_client_from_secrets(st.secrets)
+    missing = da.missing_drive_oauth_message(st.secrets)
     if existing:
-        st.info("Fant allerede `client_id` i Streamlit secrets.")
+        source_hint = "Fant `client_id` i Streamlit secrets."
+        if not (
+            da._safe_secrets_get(st.secrets, "galleri", "oauth", "client_id")
+            or da._safe_secrets_get(st.secrets, "oauth", "client_id")
+        ):
+            source_hint = (
+                "Fant klient fra `[auth]` (samme Web-klient som Google-pålogging). "
+                "Disk bruker fortsatt egen omdirigering til app-roten."
+            )
+        st.info(source_hint)
         st.code(f"client_id = {existing['client_id'][:12]}…", language="text")
+    elif missing:
+        st.warning(missing)
 
     with st.form("oauth_secrets_form"):
         client_id = st.text_input("Klient-ID", value=existing["client_id"] if existing else "")
@@ -261,7 +299,7 @@ def _step_secrets() -> None:
             value=existing["client_secret"] if existing else "",
         )
         redirect_uri = st.text_input(
-            "Omdirigerings-URI (må matche Google Cloud)",
+            "Omdirigerings-URI for Disk (app-roten, ikke /oauth2callback)",
             value=_default_redirect_uri(),
         )
         submitted = st.form_submit_button("Lagre lokalt i secrets.toml")
@@ -270,24 +308,29 @@ def _step_secrets() -> None:
         if not client_id or not client_secret:
             st.warning("Fyll inn både klient-ID og hemmelighet.")
         else:
-            path = _append_oauth_to_secrets_toml(
-                client_id.strip(),
-                client_secret.strip(),
-                redirect_uri.strip(),
-            )
-            # Sørg for redirect i lokal config også
-            da.save_local_config({"oauth_redirect_uri": redirect_uri.strip()})
-            st.session_state["oauth_redirect_uri"] = redirect_uri.strip()
-            st.success(
-                f"Lagret OAuth-klient i `{path}`. "
-                "Start Streamlit på nytt (stop/start) så secrets lastes inn, "
-                "deretter gå til neste steg."
-            )
-            st.markdown("**For Streamlit Cloud:** lim også inn dette under *Settings → Secrets*:")
-            st.code(
-                da.secrets_toml_snippet_for_oauth(client_id.strip(), client_secret.strip()),
-                language="toml",
-            )
+            try:
+                normalized = da.normalize_drive_redirect_uri(redirect_uri.strip())
+            except ValueError as err:
+                st.error(str(err))
+                normalized = None
+            if normalized:
+                path = _append_oauth_to_secrets_toml(
+                    client_id.strip(),
+                    client_secret.strip(),
+                    normalized,
+                )
+                da.save_local_config({"oauth_redirect_uri": normalized})
+                st.session_state["oauth_redirect_uri"] = normalized
+                st.success(
+                    f"Lagret OAuth-klient i `{path}`. "
+                    "Start Streamlit på nytt (stop/start) så secrets lastes inn, "
+                    "deretter gå til neste steg."
+                )
+                st.markdown("**For Streamlit Cloud:** lim også inn dette under *Settings → Secrets*:")
+                st.code(
+                    da.secrets_toml_snippet_for_oauth(client_id.strip(), client_secret.strip()),
+                    language="toml",
+                )
 
     st.markdown(
         """
@@ -303,21 +346,59 @@ etter at `client_id` / `client_secret` ligger i secrets.
     _nav(2, 4)
 
 
+def _exchange_pasted_code(client: dict, redirect_uri: str, pasted: str) -> None:
+    code = pasted.strip()
+    state = None
+    if "code=" in code or "://" in code:
+        from urllib.parse import parse_qs, urlparse as _urlparse
+
+        parsed = _urlparse(code)
+        qs = parse_qs(parsed.query)
+        code = (qs.get("code") or [code])[0]
+        state = (qs.get("state") or [None])[0]
+    pending = da.load_pending_oauth() or {}
+    query = {"code": code, "state": state or pending.get("state")}
+    result = da.complete_drive_oauth_callback(
+        secrets=st.secrets,
+        query=query,
+        pending=pending,
+        session_redirect=redirect_uri,
+        local_redirect=da.load_local_config().get("oauth_redirect_uri"),
+    )
+    if result.get("ok"):
+        email = result.get("email")
+        st.session_state[DRIVE_CALLBACK_RESULT_KEY] = result
+        st.success(f"Innlogging OK{f' ({email})' if email else ''}.")
+        st.session_state["wizard_step"] = 5
+        st.session_state["drive_open_disk_tab"] = True
+        st.rerun()
+    st.error(result.get("error") or "Innlogging feilet.")
+
+
 def _step_login() -> None:
     st.markdown("### Logg inn med Hannes Google-konto")
     client = da.oauth_client_from_secrets(st.secrets)
     if not client:
-        st.warning("Mangler OAuth-nøkler. Gå tilbake til steg 3 og lagre klient-ID/hemmelighet.")
+        st.warning(
+            da.missing_drive_oauth_message(st.secrets)
+            or "Mangler OAuth-nøkler. Gå tilbake til steg 3 og lagre klient-ID/hemmelighet."
+        )
         _nav(3, None)
         return
 
-    redirect_uri = (
-        st.session_state.get("oauth_redirect_uri")
-        or da.load_local_config().get("oauth_redirect_uri")
-        or _default_redirect_uri()
-    )
+    try:
+        redirect_uri = da.resolve_drive_redirect_uri(
+            st.secrets,
+            session_value=st.session_state.get("oauth_redirect_uri"),
+            local_value=da.load_local_config().get("oauth_redirect_uri"),
+        )
+    except ValueError as err:
+        st.error(str(err))
+        _nav(3, None)
+        return
     st.session_state["oauth_redirect_uri"] = redirect_uri
-    st.caption(f"Omdirigering: `{redirect_uri}`")
+    st.caption(f"Omdirigering for Disk: `{redirect_uri}`")
+    st.caption("Dette er app-roten. Google-pålogging i Kunstnerportalen bruker `/oauth2callback`.")
 
     token = da.load_token_dict(st.secrets)
     if token and token.get("refresh_token"):
@@ -332,41 +413,27 @@ def _step_login() -> None:
         except Exception as err:
             st.warning(f"Lagret token virker ikke ({err}). Logg inn på nytt.")
 
-    if "oauth_state" not in st.session_state:
-        st.session_state["oauth_state"] = pysecrets.token_urlsafe(16)
+    try:
+        started = da.begin_drive_oauth(client, redirect_uri)
+        url = started["auth_url"]
+        st.session_state["oauth_state"] = started["state"]
+    except Exception as err:
+        st.error(da.norwegian_oauth_error(err))
+        _nav(3, None)
+        return
 
-    flow = da.build_oauth_flow(client, redirect_uri)
-    url = da.auth_url_for_flow(flow, state=st.session_state["oauth_state"])
     st.link_button("Åpne Google-innlogging", url, type="primary")
     st.markdown(
         "Etter innlogging sender Google deg tilbake til appen. "
-        "Hvis det ikke skjer automatisk: kopier hele adresselinjen (eller `code=`-verdien) og lim inn under."
+        "Koden byttes automatisk, også om du lander på startsiden. "
+        "Hvis det ikke skjer: kopier hele adresselinjen (eller `code=`-verdien) og lim inn under."
     )
 
     with st.form("oauth_code_form"):
         pasted = st.text_input("Lim inn autorisasjonskode eller hele redirect-URL")
         ok = st.form_submit_button("Fullfør innlogging")
     if ok and pasted:
-        code = pasted.strip()
-        if "code=" in code:
-            # Fra full URL
-            from urllib.parse import parse_qs, urlparse as _urlparse
-
-            qs = parse_qs(_urlparse(code).query)
-            code = (qs.get("code") or [code])[0]
-        try:
-            flow = da.build_oauth_flow(client, redirect_uri)
-            creds = da.exchange_code(flow, code)
-            token_data = da.credentials_to_token_dict(creds, client)
-            da.save_token_dict(token_data)
-            service, _ = da.get_drive_service(st.secrets, prefer="oauth")
-            email = da.get_user_email(service)
-            da.save_local_config({"connected_email": email or "", "drive_mode": "oauth"})
-            st.success(f"Innlogging OK{f' ({email})' if email else ''}.")
-            st.session_state["wizard_step"] = 5
-            st.rerun()
-        except Exception as err:
-            st.error(f"Innlogging feilet: {err}")
+        _exchange_pasted_code(client, redirect_uri, pasted)
 
     st.markdown(
         """
