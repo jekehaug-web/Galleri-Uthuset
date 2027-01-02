@@ -12,3 +12,8 @@ __pycache__/
 .venv/
 venv/
 .env
+web/.env
+web/.env.local
+web/data/uploads
+web/.next
+web/node_modules
