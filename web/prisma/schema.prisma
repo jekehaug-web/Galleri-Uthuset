@@ -124,6 +124,7 @@ model Artwork {
   technique   String?
   year        Int?
   seriesId    String?            @map("series_id")
+  deletedAt   DateTime?          @map("deleted_at")
 
   artist  Artist           @relation(fields: [artistId], references: [id], onDelete: Cascade)
   series  Series?          @relation(fields: [seriesId], references: [id], onDelete: SetNull)
@@ -133,6 +134,7 @@ model Artwork {
 
   @@index([artistId])
   @@index([seriesId])
+  @@index([deletedAt])
   @@map("artworks")
 }
 

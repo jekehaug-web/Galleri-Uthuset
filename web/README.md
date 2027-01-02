@@ -2,13 +2,15 @@
 
 Dette er den nye webappen i `web/`. Streamlit-piloten i repo-roten er urørt og kjører videre som i dag.
 
-Appen er privat: ingen offentlige gallerisider i steg 0–2. Innlogging kreves, og bare e-poster på allow-listen (eller brukere lagt inn av administrator) slipper inn.
+Appen er privat: ingen offentlige gallerisider i steg 0–4. Innlogging kreves, og bare e-poster på allow-listen (eller brukere lagt inn av administrator) slipper inn.
 
 ## Hva som er med nå
 
 - **Steg 0:** Next.js (App Router) + TypeScript, Prisma mot PostgreSQL, Docker Compose, lyst og enkelt tema, helseside.
 - **Steg 1:** Innlogging med Google og e-post/passord, roller `admin` og `artist`, kunstner ser bare eget `artist_id`, enkel brukerside for administrator.
-- **Steg 2:** Registrere verk fra mobilkamera eller fil, flere bilder, hovedbilde, liste og detaljside (kun lesing).
+- **Steg 2:** Registrere verk fra mobilkamera eller fil, flere bilder, hovedbilde, liste og detaljside.
+- **Steg 3:** Redigere alle felt, legge til, fjerne, sortere og erstatte bilder. Sletting krever bekreftelse og er myk (`deleted_at`).
+- **Steg 4:** Rask status og synlighet, salgsdato og valgfri kjøper når status blir solgt, serier, stikkord med autofullfør, filter og søk, og historikk med gammel og ny verdi.
 
 ## Lokal kjøring
 
@@ -73,4 +75,4 @@ Ark-kolonnene fra piloten er kartlagt slik: Dato opprettet → `created_at`, Tit
 
 ## Senere steg
 
-Import fra Google Sheet og Google Disk kommer senere. Offentlig galleri er heller ikke med ennå.
+Import fra Google Sheet og Google Disk kommer senere. Offentlig galleri er heller ikke med ennå. Slettede verk vises ikke i listen, men raden blir liggende.

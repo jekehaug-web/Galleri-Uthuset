@@ -28,6 +28,9 @@ export function AppHeader({ user }: { user: HeaderUser }) {
           <Link href="/verk/ny" className="btn btn-primary">
             Nytt verk
           </Link>
+          <Link href="/serier" className="btn btn-secondary">
+            Serier
+          </Link>
           {user.role === "admin" ? (
             <Link href="/admin/brukere" className="btn btn-secondary">
               Brukere

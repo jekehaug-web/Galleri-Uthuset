@@ -13,8 +13,11 @@ export async function GET(
 ) {
   const actor = await requireActor();
   const { id } = await context.params;
-  const image = await prisma.artworkImage.findUnique({ where: { id } });
-  if (!image || !canAccessArtist(actor, image.artistId)) {
+  const image = await prisma.artworkImage.findUnique({
+    where: { id },
+    include: { artwork: { select: { deletedAt: true } } },
+  });
+  if (!image || image.artwork.deletedAt || !canAccessArtist(actor, image.artistId)) {
     return new NextResponse("Ikke funnet", { status: 404 });
   }
 
@@ -28,7 +31,7 @@ export async function GET(
   return new NextResponse(new Uint8Array(stored.body), {
     headers: {
       "Content-Type": original ? stored.contentType || "application/octet-stream" : image.mimeType,
-      "Cache-Control": "private, max-age=3600",
+      "Cache-Control": "private, no-cache",
     },
   });
 }

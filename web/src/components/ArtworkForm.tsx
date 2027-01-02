@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 
 import { createArtwork } from "@/app/actions/artworks";
+import { TagInput } from "@/components/TagInput";
 import { STATUS_LABELS, STATUS_VALUES, VISIBILITY_LABELS, VISIBILITY_VALUES } from "@/lib/labels";
 
 type ArtistOption = { id: string; name: string };
@@ -18,8 +19,10 @@ export function ArtworkForm({
 }) {
   const [files, setFiles] = useState<File[]>([]);
   const [primaryIndex, setPrimaryIndex] = useState(0);
+  const [status, setStatus] = useState("tilgjengelig");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const today = new Date().toISOString().slice(0, 10);
 
   const previews = useMemo(
     () => files.map((file) => ({ file, url: URL.createObjectURL(file) })),
@@ -150,10 +153,10 @@ export function ArtworkForm({
         </label>
         <label className="field">
           <span>Status</span>
-          <select name="status" defaultValue="tilgjengelig">
-            {STATUS_VALUES.map((status) => (
-              <option key={status} value={status}>
-                {STATUS_LABELS[status]}
+          <select name="status" value={status} onChange={(event) => setStatus(event.target.value)}>
+            {STATUS_VALUES.map((value) => (
+              <option key={value} value={value}>
+                {STATUS_LABELS[value]}
               </option>
             ))}
           </select>
@@ -168,14 +171,18 @@ export function ArtworkForm({
             ))}
           </select>
         </label>
-        <label className="field">
-          <span>Kjøper</span>
-          <input name="buyer" />
-        </label>
-        <label className="field">
-          <span>Dato solgt</span>
-          <input name="soldAt" type="date" />
-        </label>
+        {status === "solgt" ? (
+          <>
+            <label className="field">
+              <span>Dato solgt</span>
+              <input name="soldAt" type="date" defaultValue={today} required />
+            </label>
+            <label className="field">
+              <span>Kjøper (valgfritt)</span>
+              <input name="buyer" />
+            </label>
+          </>
+        ) : null}
         <label className="field">
           <span>Mål / størrelse</span>
           <input name="dimensions" placeholder="F.eks. 40×50 cm" />
@@ -194,10 +201,7 @@ export function ArtworkForm({
         </label>
       </div>
 
-      <label className="field">
-        <span>Stikkord</span>
-        <input name="tags" placeholder="Skill med komma" />
-      </label>
+      <TagInput artistId={defaultArtistId} />
       <label className="field">
         <span>Notater</span>
         <textarea name="notes" />

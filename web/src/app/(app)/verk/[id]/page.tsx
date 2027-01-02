@@ -1,9 +1,13 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { ArtworkQuickActions } from "@/components/ArtworkQuickActions";
+import { DeleteArtworkButton } from "@/components/DeleteArtworkButton";
+import { HistoryTimeline } from "@/components/HistoryTimeline";
 import { STATUS_LABELS, VISIBILITY_LABELS } from "@/lib/labels";
 import { prisma } from "@/lib/prisma";
 import { requireActor } from "@/lib/session";
+import { dateOnlyString } from "@/lib/sold";
 import { canAccessArtist } from "@/lib/tenant";
 
 export default async function ArtworkDetailPage({
@@ -18,13 +22,13 @@ export default async function ArtworkDetailPage({
     include: {
       artist: true,
       series: true,
-      images: { orderBy: [{ isPrimary: "desc" }, { sortOrder: "asc" }] },
+      images: { orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] },
       tags: { include: { tag: true } },
-      history: { orderBy: { createdAt: "desc" }, take: 20, include: { user: true } },
+      history: { orderBy: { createdAt: "desc" }, take: 50, include: { user: true } },
     },
   });
 
-  if (!artwork || !canAccessArtist(actor, artwork.artistId)) {
+  if (!artwork || artwork.deletedAt || !canAccessArtist(actor, artwork.artistId)) {
     notFound();
   }
 
@@ -37,15 +41,22 @@ export default async function ArtworkDetailPage({
           ← Tilbake til verk
         </Link>
       </p>
-      <h1 className="text-2xl font-semibold">{artwork.title}</h1>
-      <p className="muted mt-1">
-        {artwork.artist.name} · {STATUS_LABELS[artwork.status]} · {VISIBILITY_LABELS[artwork.visibility]}
-      </p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-semibold">{artwork.title}</h1>
+          <p className="muted mt-1">
+            {artwork.artist.name} · {STATUS_LABELS[artwork.status]} · {VISIBILITY_LABELS[artwork.visibility]}
+          </p>
+        </div>
+        <Link href={`/verk/${artwork.id}/rediger`} className="btn btn-primary">
+          Rediger
+        </Link>
+      </div>
 
       {primary ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
-          src={`/api/bilder/${primary.id}`}
+          src={`/api/bilder/${primary.id}?v=${encodeURIComponent(primary.storageKey)}`}
           alt={artwork.title}
           className="mt-5 w-full rounded-2xl border border-[var(--line)] object-contain"
         />
@@ -57,7 +68,7 @@ export default async function ArtworkDetailPage({
             <li key={image.id}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src={`/api/bilder/${image.id}`}
+                src={`/api/bilder/${image.id}?v=${encodeURIComponent(image.storageKey)}`}
                 alt=""
                 className="h-24 w-full rounded-xl object-cover"
               />
@@ -65,6 +76,16 @@ export default async function ArtworkDetailPage({
           ))}
         </ul>
       ) : null}
+
+      <div className="card mt-5">
+        <ArtworkQuickActions
+          artworkId={artwork.id}
+          status={artwork.status}
+          visibility={artwork.visibility}
+          soldAt={dateOnlyString(artwork.soldAt)}
+          buyer={artwork.buyer}
+        />
+      </div>
 
       <dl className="card mt-5 grid gap-3 sm:grid-cols-2">
         <div>
@@ -77,7 +98,7 @@ export default async function ArtworkDetailPage({
         </div>
         <div>
           <dt className="muted text-sm">Dato solgt</dt>
-          <dd>{artwork.soldAt ? artwork.soldAt.toISOString().slice(0, 10) : "—"}</dd>
+          <dd>{dateOnlyString(artwork.soldAt) || "—"}</dd>
         </div>
         <div>
           <dt className="muted text-sm">Opprettet</dt>
@@ -115,22 +136,12 @@ export default async function ArtworkDetailPage({
 
       <section className="mt-6">
         <h2 className="text-lg font-semibold">Historikk</h2>
-        {artwork.history.length === 0 ? (
-          <p className="muted mt-2">Ingen hendelser ennå.</p>
-        ) : (
-          <ul className="mt-3 flex flex-col gap-2">
-            {artwork.history.map((event) => (
-              <li key={event.id} className="card">
-                <p className="font-medium">{event.action}</p>
-                <p className="muted text-sm">
-                  {event.createdAt.toISOString().slice(0, 16).replace("T", " ")} ·{" "}
-                  {event.user?.name || event.user?.email || "ukjent"}
-                </p>
-              </li>
-            ))}
-          </ul>
-        )}
+        <HistoryTimeline events={artwork.history} />
       </section>
+
+      <div className="mt-6">
+        <DeleteArtworkButton artworkId={artwork.id} title={artwork.title} />
+      </div>
     </main>
   );
 }
